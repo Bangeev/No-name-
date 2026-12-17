@@ -69,6 +69,11 @@ npm run build    # static build in dist/, ready to host anywhere
 | `src/quality.js` | Graphics tiers (low to ultra), automatic choice from device and GPU |
 | `src/perf.js` | Frame timing, dynamic resolution, automatic tier drop, performance overlay, graphics setting |
 | `src/merge.js` | Merges static meshes per material and instances blinking lights, to cut draw calls |
+| `src/parts/api.js` | Ship parts contract: grid, rotations, materials, part definitions, render slots |
+| `src/parts/materials.js` | Shared part materials: procedural panel, wear and decal textures per quality tier |
+| `src/parts/kit.js` | Geometry kit for parts: chamfered hulls, hard-edged lathes, slabs, pipes, decals |
+| `src/parts/catalog/` | The part catalog (cockpits, wings, engines, power, cargo, armour, utility, cosmetics) and example blueprints |
+| `parts.html`, `src/parts/gallery.js` | Dev-only parts gallery: open `/parts.html` on the dev server (`?cat=engine`, `?view=sheet`, `?view=designs`) |
 
 ## Raiders
 Each station keeps a 1 km safe zone. Beyond it, raider wings spawn, and they get bigger the farther you are from Haven Ring. Your shield recharges after a few seconds out of fire. Docking repairs your hull. If your ship is destroyed you lose your cargo and respawn near Haven Ring. Buy the Shields upgrade at any station.

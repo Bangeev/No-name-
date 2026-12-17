@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Starforge parts gallery (dev)</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #05060a; color: #dfe6ee; font: 12px/1.35 Inter, system-ui, sans-serif; overflow: hidden; }
+  canvas { display: block; }
+  #bar { position: fixed; top: 0; left: 0; right: 0; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; padding: 8px 10px; background: rgba(8,10,16,.78); backdrop-filter: blur(6px); z-index: 2; }
+  #bar b { font-size: 13px; margin-right: 8px; letter-spacing: .04em; }
+  #bar button, #bar select { background: #151a24; color: #cfd8e3; border: 1px solid #2a3342; border-radius: 4px; padding: 4px 9px; font: inherit; cursor: pointer; }
+  #bar button.on { background: #2b4a6b; border-color: #4f86b8; color: #fff; }
+  #sum { margin-left: auto; opacity: .75; }
+  .lbl { position: fixed; transform: translate(-50%, 0); pointer-events: none; text-align: center; white-space: nowrap; text-shadow: 0 1px 2px #000, 0 0 6px #000; z-index: 1; }
+  .lbl .n { font-weight: 600; font-size: 12px; color: #fff; }
+  .lbl .s { font-size: 10.5px; color: #a9b6c6; }
+  .lbl .w { color: #ff6b6b; font-weight: 600; }
+</style>
+</head>
+<body>
+<div id="bar"><b>PARTS GALLERY</b><span id="cats"></span><select id="paint"></select><button id="spin" class="on">Spin</button><button id="boxes">Footprints</button><span id="sum"></span></div>
+<div id="labels"></div>
+<script type="module" src="./src/parts/gallery.js"></script>
+</body>
+</html>

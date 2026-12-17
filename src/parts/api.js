@@ -55,7 +55,8 @@ export const CATEGORIES = ['structure', 'cockpit', 'engine', 'wing', 'power', 's
 // Shared render material slots. Geometry is merged per slot across a whole ship, so a ship costs
 // about one draw call per slot. 'paint' takes the player's paint colour; 'glow' is emissive and takes
 // the vertex colour as its glow colour. Every geometry must carry position, normal and uv.
-export const SLOTS = ['paint', 'metal', 'dark', 'trim', 'glass', 'glow'];
+// 'decal' (added by the parts catalog) is an alpha-tested atlas of markings on thin quads with explicit UVs.
+export const SLOTS = ['paint', 'metal', 'dark', 'trim', 'glass', 'glow', 'decal'];
 
 /**
  * @typedef {Object} PartDef
@@ -67,17 +68,23 @@ export const SLOTS = ['paint', 'metal', 'dark', 'trim', 'glass', 'glow'];
  * @property {number} hp
  * @property {Object<string,number>} cost   material id -> amount
  * @property {number} [tier]    1 small craft .. 4 capital; yards can cap the tier they sell/build
- * @property {'all'|Array<{at:[number,number,number], face:string}>} [attach]  faces that can join neighbours (default 'all')
+ * @property {'all'|Array<{at:[number,number,number], face:string}>} [attach]  faces that can join neighbours (default 'all').
+ *   at is the cell inside the un-rotated footprint, counted from its min corner (0..size-1 per axis).
  * @property {Object<string,number>} [stats] thrust, turn, cargo, power (+ makes, - uses), shield, armor, sensor ...
+ *   Catalog units: thrust kN (accel m/s2 = thrust / mass), turn kN*m of RCS torque, cargo units (one ore unit
+ *   each), power MW (+ makes, - uses), battery MJ stored, armor flat damage reduction per hit, sensor range m,
+ *   crew seats, dock (docking ports), tractor range m, lift (gear load t).
  * @property {Array<Mount>} [mounts]  functional points, part-local metres
  * @property {boolean} [paintable]
  * @property {boolean} [unique]  at most one per ship (e.g. a command bridge)
  * @property {string} [desc]
+ * @property {string} [mirror]  id of the chiral twin (left/right wing pairs); the shipyard's mirror tool swaps to it
+ * @property {string[]} [tags]  free-form hints for palettes and AI ('wing', 'light', 'surface' ...)
  * @property {(b: PartBuilder) => void} build  adds geometry in part-local metres, origin at the centre of the
  *   un-rotated footprint box, axes as the ship's (-Z forward)
  *
  * @typedef {Object} Mount
- * @property {'thruster'|'weapon'|'shield'|'light'|'seat'|'sensor'|'dock'} kind
+ * @property {'thruster'|'weapon'|'shield'|'light'|'seat'|'sensor'|'dock'|'tractor'} kind
  * @property {[number,number,number]} pos
  * @property {[number,number,number]} dir   unit vector (thrusters: exhaust direction; weapons: barrel)
  * @property {Object} [data]  kind-specific: thruster {size}, weapon {weapon:'autocannon', turret:true, arc:deg}, shield {radius}...
