@@ -23,7 +23,8 @@ npm run build    # static build in dist/, ready to host anywhere
 | B | Build mode (1–6 pick block, click place, right click remove, wheel distance) |
 | F | Dock at a nearby station (the station menu opens the Shipyard) |
 | V | Chase or cockpit camera |
-| H / M | Controls / mute |
+| H / M | Controls and settings / mute |
+| Esc | Pause menu (leaves build mode or the station first) |
 
 ## Code map
 | File | What it does |
@@ -41,8 +42,17 @@ npm run build    # static build in dist/, ready to host anywhere
 | `src/pirates.js` | Raider AI, blaster bolts, explosions and loot pods |
 | `src/build.js` | Block building system and starter outpost |
 | `src/particles.js` | Glow particles and space dust |
-| `src/audio.js` | Synthesized engine, laser and ambient sound |
+| `src/audio.js` | Synthesized sound: engine, weapons, impacts, shields, interface, positional audio, voice limiter, adaptive music, volume settings |
+| `src/ui/hud.js`, `src/ui/hud.css` | HUD: weapon groups, energy, target panel, lock reticle, damage arcs, 3D scanner, notices; shared panel and modal styles |
+| `src/ui/icons.js` | Material sprites (SVG) and rendered part icons cached in IndexedDB |
+| `src/ui/menus.js` | Pause menu, sound settings, start-screen showcase, interface sounds |
 | `src/net.js`, `src/net.css` | Multiplayer: lobby, peer-to-peer sync, remote ships, chat |
+
+## Interface
+- **HUD:** credits and cargo top left, speed, shield, hull and power top right, the target panel top centre, weapon groups along the bottom, the scanner bottom right. On phones the HUD moves to the top edge so the thumb controls stay clear.
+- **Scanner:** a tilted disc around your ship. Forward is up. Each contact stands on a stalk that shows how far above or below your plane it is. Red triangles are hostile, squares are stations, diamonds are loot and wrecks. The scale is compressed, so near contacts get more room. The outer ring is 4 km.
+- **Sound settings:** open the controls card (H, or Esc then Controls & settings) for master, music, effects and interface volume. Settings save in this browser.
+- Motion is reduced when your system asks for reduced motion.
 
 ## Raiders
 Each station keeps a 1 km safe zone. Beyond it, raider wings spawn, and they get bigger the farther you are from Haven Ring. Your shield recharges after a few seconds out of fire. Docking repairs your hull. If your ship is destroyed you lose your cargo and respawn near Haven Ring. Buy the Shields upgrade at any station.

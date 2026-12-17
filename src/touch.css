@@ -92,3 +92,7 @@ body.touch #touchui{z-index:1}
 body.touch #hud>:not(#markers):not(#dmg){z-index:2}
 body.touch #wreck{z-index:3}
 body.touch .overlay{z-index:4}
+/* Scanner on touch: phones have no free corner (right edge holds the system and roll buttons, left the
+   cargo and rise/sink controls), so markers alone point the way there. Tablets put it under the cargo panel. */
+body.touch .hr,body.touch #hud:has(#hudEnergy:not([hidden])) .hr{left:calc(var(--sl) + 12px);right:auto;bottom:auto;top:calc(var(--st) + 250px);width:190px;height:110px}
+@media (max-height:520px),(max-width:640px){body.touch .hr,body.touch #hud:has(#hudEnergy:not([hidden])) .hr{display:none}}

@@ -15,6 +15,9 @@ import { Shipyard } from './shipyard.js'; // [shipyard]
 import { decodeBlueprint, starterBlocks, starterBlueprint, computeStats, finalStats, rebuildShip, setActiveBlueprint, getAppearance as shipAppearance } from './shipdesign.js'; // [shipyard]
 import { createNet } from './net.js'; // [net]
 import { touch, initTouch } from './touch.js'; // [mobile]
+import { hud } from './ui/hud.js'; // [ui]
+import { materialIcon } from './ui/icons.js'; // [ui]
+import { initMenus } from './ui/menus.js'; // [ui]
 
 {
 const $ = id => document.getElementById(id);
@@ -45,6 +48,7 @@ scene.add(new THREE.HemisphereLight(0x6f80b8, 0x2a1820, 0.9));
 const fill = new THREE.DirectionalLight(0x9fb4ff, 0.9); // soft light from the viewer so shadowed sides stay readable
 fill.position.set(0.3, 0.6, 1); camera.add(fill); camera.add(fill.target); fill.target.position.set(0, 0, -1);
 scene.add(camera);
+hud.setCamera(camera); // [ui]
 const sunLight = new THREE.DirectionalLight(0xfff0dd, 2.8);
 sunLight.position.copy(SUN_DIR).multiplyScalar(1000);
 scene.add(sunLight);
@@ -67,6 +71,7 @@ let field;
 const particles = new Particles(scene, 6000);
 const dust = new Dust(scene);
 const sfx = new Sfx();
+let ui = null; // [ui] menus, created once the HUD exists
 const pirates = new Pirates(scene, particles, sfx);
 
 const player = createPlayerShip();
@@ -102,6 +107,7 @@ function applyBlueprint() { // rebuilds the player ship from S.blueprint, dispos
   rebuildShip(player, m);
   shipBase = player.stats; finC = null;
   setActiveBlueprint(S.blueprint);
+  sfx.setShipSize(shipBase.radius); ui?.refreshShowcase(); // [ui]
 }
 const cap = () => fin().cargo;
 const used = () => ORE_IDS.reduce((a, k) => a + S.cargo[k], 0);
@@ -120,10 +126,10 @@ const KEYS = [
   ['Mouse', 'Steer toward the cursor'], ['W / S', 'Thrust forward / reverse'], ['A / D', 'Strafe'], ['Space / C', 'Rise / sink'],
   ['Q / E', 'Roll'], ['Shift', 'Boost'], ['Arrows', 'Turn without the mouse'], ['Left click', 'Mining laser (also burns raiders)'],
   ['B', 'Build mode: 1–6 pick block, click place, right click remove, wheel sets distance'], ['F', 'Dock near a station'],
-  ['V', 'Chase or cockpit camera'], ['H', 'Controls'], ['M', 'Mute'],
+  ['V', 'Chase or cockpit camera'], ['H', 'Controls'], ['M', 'Mute'], ['Esc', 'Pause menu'], // [ui] Esc
 ];
 for (const id of ['keys1', 'keys2']) $(id).innerHTML = KEYS.map(([k, d]) => `<kbd>${k}</kbd><span>${d}</span>`).join('');
-$('ores').innerHTML = ORE_IDS.map(k => `<li id="ore-${k}"><i style="background:${ORES[k].color}"></i>${ORES[k].name}<b>0</b></li>`).join('');
+$('ores').innerHTML = ORE_IDS.map(k => `<li id="ore-${k}"><img src="${materialIcon(k)}" alt="">${ORES[k].name}<b>0</b></li>`).join(''); // [ui] material icons
 $('hotbar').innerHTML = BLOCKS.map((b, i) => `<div class="slot" id="slot-${i}"><kbd>${i + 1}</kbd><div class="sw" style="background:${b.color}"></div><b>${b.name}</b>${Object.entries(b.cost).map(([k, n]) => `${n} ${ORES[k].name}`).join(' + ')}</div>`).join('');
 
 function refreshCargo(flash) {
@@ -140,14 +146,7 @@ function refreshCargo(flash) {
   $('upText').textContent = `Laser ${S.up.laser + 1} · Hold ${S.up.cargo + 1} · Engine ${S.up.engine + 1} · Shield ${S.up.shield + 1}`;
   refreshHotbar();
 }
-function toast(msg, kind = '') {
-  const d = document.createElement('div');
-  d.className = 'toast ' + kind; d.textContent = msg;
-  const box = $('toasts'); box.prepend(d);
-  while (box.children.length > 5) box.lastChild.remove();
-  setTimeout(() => d.classList.add('out'), 2800);
-  setTimeout(() => d.remove(), 3400);
-}
+function toast(msg, kind = '') { hud.notice(msg, kind); } // [ui] notices live in ui/hud.js
 const canAfford = cost => Object.entries(cost).every(([k, n]) => S.cargo[k] >= n);
 let selBlock = 0;
 function refreshHotbar() {
@@ -186,11 +185,11 @@ function updateMarkers() {
     const yl = y > 0 ? 0.62 : 0.8;
     const off = behind || Math.abs(x) > 0.9 || Math.abs(y) > yl;
     if (off) { const k = Math.max(Math.abs(x) / 0.9, Math.abs(y) / yl, 0.0001); x /= k; y /= k; }
-    m.el.style.left = ((x * 0.5 + 0.5) * W) + 'px';
-    m.el.style.top = ((-y * 0.5 + 0.5) * H) + 'px';
-    m.el.classList.toggle('off', off);
+    m.el.style.transform = `translate3d(${Math.round((x * 0.5 + 0.5) * W)}px,${Math.round((-y * 0.5 + 0.5) * H)}px,0) translate(-50%,-50%)`; // [ui] transform, no layout
+    if (m.off !== off) { m.off = off; m.el.classList.toggle('off', off); }
     const d = m.pos.distanceTo(ship.pos);
-    m.el.querySelector('span').textContent = d > 1000 ? (d / 1000).toFixed(1) + ' km' : Math.round(d) + ' m';
+    const dt = d > 1000 ? (d / 1000).toFixed(1) + ' km' : Math.round(d) + ' m';
+    if (m.dt !== dt) { m.dt = dt; (m.span ||= m.el.querySelector('span')).textContent = dt; } // [ui] write on change
   }
 }
 
@@ -206,7 +205,7 @@ addEventListener('keydown', e => {
   if (e.repeat || mode === 'menu') return;
   switch (e.code) {
     case 'KeyH': setHelp(!helpOpen); break;
-    case 'Escape': if (helpOpen) setHelp(false); else if (mode === 'docked') undock(); else if (mode === 'build') setMode('flight'); break;
+    case 'Escape': if (helpOpen) setHelp(false); else if (mode === 'docked') undock(); else if (mode === 'build') setMode('flight'); else if (mode === 'flight' && !e.target.closest?.('input,textarea')) ui.pause(!ui.paused); break; // [ui] pause menu
     case 'KeyB': if (mode === 'flight') setMode('build'); else if (mode === 'build') setMode('flight'); break;
     case 'KeyF': if (mode === 'docked') undock(); else tryDock(); break;
     case 'KeyV': cockpit = !cockpit; break;
@@ -241,6 +240,8 @@ $('resetSave').onclick = () => {
 };
 function setMode(m) {
   mode = m;
+  document.body.dataset.mode = m; // [ui]
+  if (m !== 'flight') ui.pause(false); // [ui]
   $('hotbar').hidden = m !== 'build';
   $('cursor').classList.toggle('build', m === 'build');
   $('modeText').textContent = m === 'build' ? 'Build mode' : m === 'docked' ? 'Docked' : 'Flight';
@@ -263,7 +264,7 @@ function tryDock() {
   if (d > st.dockR) return;
   if (ship.vel.length() > 70) { toast('Slow down to dock', 'warn'); return; }
   docked = st; ship.vel.set(0, 0, 0);
-  setMode('docked'); sfx.thud();
+  setMode('docked'); sfx.dock(); // [ui]
   if (S.hull < hullMax()) toast(`Hull repaired at ${st.name}`, 'gold');
   S.hull = hullMax(); ship.shield = shieldMax(); refreshVitals();
   if (!S.contracts[st.id]) S.contracts[st.id] = makeContract(st);
@@ -461,21 +462,13 @@ function updateMining(dt, t) {
       }
     }
   } else laser.visible = false;
-  // target readout
-  const tgt = $('target');
+  // [ui] target readout goes through the HUD contract
   if (ph && ph.pirate.hp > 0) {
-    tgt.hidden = false;
-    $('tName').textContent = 'Raider'; $('tName').style.color = '#ff6a5a';
-    $('tBar').style.width = (ph.pirate.hp / ph.pirate.maxHp * 100) + '%'; $('tBar').style.background = '#ff4a3a';
-    $('tInfo').textContent = `Hostile · ${Math.round(ph.pirate.pos.distanceTo(ship.pos))} m`;
+    hud.target({ name: 'Raider', kind: 'raider', hostile: true, hull: ph.pirate.hp / ph.pirate.maxHp, distance: ph.pirate.pos.distanceTo(ship.pos), pos: ph.pirate.pos, radius: 6 });
   } else if (mineTarget && mode === 'flight') {
-    tgt.hidden = false;
-    $('tName').textContent = `${ORES[mineTarget.type].name} asteroid`;
-    $('tName').style.color = ORES[mineTarget.type].color;
-    $('tBar').style.width = (mineTarget.hp / mineTarget.maxHp * 100) + '%';
-    $('tBar').style.background = ORES[mineTarget.type].color;
-    $('tInfo').textContent = `${mineTarget.units - mineTarget.taken} units left · ${Math.round(hit.point.distanceTo(ship.pos))} m`;
-  } else tgt.hidden = true;
+    hud.target({ name: `${ORES[mineTarget.type].name} asteroid`, kind: 'rock', color: ORES[mineTarget.type].color, hull: mineTarget.hp / mineTarget.maxHp,
+      distance: hit.point.distanceTo(ship.pos), sub: `${mineTarget.units - mineTarget.taken} units left`, pos: mineTarget.pos, radius: mineTarget.r });
+  } else hud.target(null);
 }
 
 // ---------- combat ----------
@@ -489,6 +482,7 @@ function refreshVitals() {
   $('hullBar').classList.toggle('low', hu < 0.3);
 }
 let dmgT = 0;
+const _dmgDir = new THREE.Vector3(), _dmgQ = new THREE.Quaternion(); // [ui]
 function takeDamage(dmg, from) { // [gfx] from: bolt start point, for the shield flash
   if (mode === 'docked' || mode === 'menu' || wrecked) return;
   ship.lastDmg = t;
@@ -499,6 +493,7 @@ function takeDamage(dmg, from) { // [gfx] from: bolt start point, for the shield
   ship.shake = Math.max(ship.shake, dmg > 0 ? 0.6 : 0.25);
   const d = $('dmg'); d.classList.toggle('shield', dmg <= 0); d.style.opacity = dmg > 0 ? 1 : 0.6; dmgT = 0.25;
   sfx.hit(dmg <= 0);
+  if (from) hud.damageFrom(_dmgDir.subVectors(from, ship.pos).applyQuaternion(_dmgQ.copy(ship.quat).invert())); // [ui]
   refreshVitals();
   if (S.hull <= 0) destroyShip();
 }
@@ -637,11 +632,15 @@ function boot(data) {
   if (!d) { try { d = JSON.parse(localStorage.getItem(SAVE_KEY)); } catch {} }
   applySave(d && d.v ? d : fresh());
 }
+ui = initMenus({ sfx, getShip: () => S && fin(), onHelp: () => setHelp(true), canFreeze: () => net.role === 'solo', // [ui]
+  onPause: on => { keys.clear(); mouse.lmb = false; mouse.inside = false; if (on) { sfx.laser(false); sfx.engine(0, false); } },
+  onQuit: () => { save(); location.reload(); } });
 boot();
 setInterval(() => { if (mode !== 'menu') save(); }, 8000);
 addEventListener('beforeunload', save);
 
 $('launch').onclick = () => {
+  document.body.dataset.mode = 'flight'; // [ui]
   sfx.init();
   $('start').hidden = true; $('hud').hidden = false;
   setMode('flight');
@@ -658,11 +657,13 @@ function resize() {
 addEventListener('resize', resize); resize();
 
 const clock = new THREE.Clock();
+let lastSpeed = ''; const radarList = []; // [ui]
 let t = 0;
 function frame() {
   requestAnimationFrame(frame);
   if (!S) return;
   const dt = Math.min(clock.getDelta(), 0.05);
+  if (ui.paused && net.role === 'solo') { composer.render(); return; } // [ui] solo pause freezes the sector
   t += dt;
   if (yard.active) { yard.frame(dt); return; } // [shipyard] the editor renders its own scene
   if (touch.on) touch.update(dt); // [mobile] sticks, buttons and aim assist feed keys/mouse
@@ -683,7 +684,8 @@ function frame() {
   field.update(ship.pos);
   updateCamera(dt);
   camera.updateMatrixWorld();
-  if (mode === 'flight' && !wrecked) updateMining(dt, t); else { laser.visible = false; sfx.laser(false); $('target').hidden = true; }
+  sfx.listener(camera); // [ui] positional audio
+  if (mode === 'flight' && !wrecked) updateMining(dt, t); else { laser.visible = false; sfx.laser(false); hud.target(null); } // [ui]
   if (mode === 'build') updateBuild();
   build.rebuild();
   stations.forEach(s => s.update(t, dt));
@@ -700,14 +702,20 @@ function frame() {
   dust.update(camera.position);
   sky.position.copy(camera.position);
   if (mode !== 'menu') {
-    $('speed').textContent = Math.round(ship.vel.length());
-    const c = $('cursor'); c.style.left = mouse.x + 'px'; c.style.top = mouse.y + 'px';
+    const sp = String(Math.round(ship.vel.length())); if (sp !== lastSpeed) { lastSpeed = sp; $('speed').textContent = sp; } // [ui] write on change
+    $('cursor').style.transform = `translate3d(${mouse.x}px,${mouse.y}px,0)`; // [ui]
     updateMarkers();
+    // [ui] default scanner feed (stations, outpost, raiders): drop these lines once another system calls hud.radar
+    radarList.length = 0;
+    for (const m of markers) radarList.push({ pos: m.pos, kind: m.home ? 'home' : 'station', name: m.name });
+    for (const p of pirates.list) radarList.push({ pos: p.pos, kind: 'raider', hostile: true });
+    hud.radar(radarList, ship.pos, ship.quat);
+    sfx.music(pirates.list.length ? Math.min(1, 0.45 + pirates.list.length * 0.15) : 0);
+    hud.frame(dt);
     const { st, d } = nearestStation();
-    const pr = $('prompt');
-    if (mode === 'flight' && d < st.dockR) { pr.hidden = false; pr.textContent = `Press F to dock at ${st.name}`; }
-    else if (mode === 'build') { pr.hidden = false; pr.textContent = `Placing ${BLOCKS[selBlock].name} · wheel: distance ${placeDist} m`; }
-    else pr.hidden = true;
+    const pr = $('prompt'); // [ui] written only when the text changes
+    const ptxt = mode === 'flight' && d < st.dockR ? `Press F to dock at ${st.name}` : mode === 'build' ? `Placing ${BLOCKS[selBlock].name} · wheel: distance ${placeDist} m` : '';
+    if (pr.dataset.t !== ptxt) { pr.dataset.t = ptxt; pr.hidden = !ptxt; if (ptxt) pr.textContent = ptxt; }
   }
   net.update(dt, t); // [net]
   fx.update(dt, camera, mode === 'flight' ? THREE.MathUtils.clamp((ship.vel.length() - maxSpeed()) / (maxSpeed() * 0.8), 0, 1) : 0); // [gfx]
@@ -718,4 +726,5 @@ window.__game = { yard, player, get shipStats() { return fin(); }, pirates, get 
 Object.assign(window.__game, { renderer, scene, post: composer, fx, net }); // [gfx] [net]
 // [mobile] touch controls hook into the same keys/mouse input and a few game actions
 initTouch({ keys, mouse, camera, ship, pirates, sfx, save, placeBlock, removeBlock, nearestStation, laserRange, field: () => field, mode: () => mode, placeDist: () => placeDist });
+Object.assign(window.__game, { sfx, hud, ui }); // [ui]
 }

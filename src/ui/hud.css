@@ -1,0 +1,389 @@
+/* Starforge interface: HUD, notices, menus and the shared modal style.
+ *
+ * Design language: dark glass panels with a hairline edge and a lit top edge, one cyan accent,
+ * Chakra Petch for numbers and labels (tabular), Inter for running text. Status colours:
+ * shield blue, hull green, gold for money and rewards, hot red for danger.
+ *
+ * Shared classes other screens can use:
+ *   .sf-glass                   glass panel surface
+ *   .sf-modal > .sf-card        full-screen dimmed modal with a centred card (.sf-card.wide for 980px)
+ *   .sf-card header / h2 / .sf-sub
+ *   .sf-tabs > button[aria-selected="true"]   segmented tabs
+ *   .sf-label                   small uppercase label
+ *   .sf-num                     tabular numerals
+ *   .sf-list > li               rows with a hairline divider
+ *   button.primary / .ghost / .danger         buttons (from style.css, refined here)
+ *   .sf-range                   styled range slider
+ * Layout: HUD elements stay in the corners and the top centre. On touch screens the bottom-left
+ * and bottom-right corners belong to the thumb controls, so nothing of ours goes there.
+ */
+:root {
+  --sf-glass: linear-gradient(180deg, rgba(18, 27, 50, .74), rgba(8, 12, 26, .66));
+  --sf-glass-solid: linear-gradient(180deg, rgba(18, 26, 48, .94), rgba(8, 12, 26, .93));
+  --sf-edge: rgba(150, 190, 255, .17);
+  --sf-hi: rgba(210, 230, 255, .1);
+  --sf-shadow: 0 10px 30px rgba(0, 0, 0, .28);
+  --sf-sh: #6fb8ff; --sf-hull: #5fff9f; --sf-ok: #5fff9f; --sf-warn: #ffb35c;
+  --sf-r: 10px;
+}
+
+/* ---------- panels ---------- */
+.panel, .sf-glass {
+  background: var(--sf-glass);
+  border: 1px solid var(--sf-edge);
+  border-radius: var(--sf-r);
+  box-shadow: inset 0 1px 0 var(--sf-hi), var(--sf-shadow);
+  -webkit-backdrop-filter: blur(7px); backdrop-filter: blur(7px);
+}
+#hud .panel { padding: 11px 13px; z-index: 1; } /* above the world markers */
+#hud .panel::before {
+  content: ""; position: absolute; top: -1px; left: 12px; width: 18px; height: 2px; border-radius: 0 0 2px 2px;
+  background: var(--accent); opacity: .85;
+}
+#flight.panel::before { left: auto; right: 12px; }
+.sf-label, .vit span, .he-row span, .tg-kind, #cargoText {
+  font: 600 10.5px/1.2 "Chakra Petch", Inter, sans-serif; letter-spacing: .12em; text-transform: uppercase; color: var(--dim);
+}
+.sf-num, .credits, .speed, #ores li b, .he-num, #tInfo, .marker span, .wg-ammo { font-variant-numeric: tabular-nums; }
+#hud { user-select: none; -webkit-user-select: none; }
+
+/* ---------- cargo (top left) ---------- */
+#cargo { width: 214px; }
+.credits { font-size: 26px; letter-spacing: .01em; text-shadow: 0 0 18px rgba(255, 210, 122, .25); }
+.credits small { font: 600 11px "Chakra Petch", sans-serif !important; letter-spacing: .12em; text-transform: uppercase; color: var(--dim); }
+#cargo .bar {
+  position: relative; height: 5px; margin-top: 10px; border-radius: 3px; contain: layout paint;
+  background: rgba(255, 255, 255, .08);
+}
+#cargo .bar::after { /* segment ticks */
+  content: ""; position: absolute; inset: 0;
+  background: repeating-linear-gradient(90deg, transparent 0 calc(10% - 1px), rgba(6, 9, 20, .8) calc(10% - 1px) 10%);
+}
+#cargoBar { background: linear-gradient(90deg, #4fb6e6, var(--accent)) !important; box-shadow: 0 0 8px rgba(127, 216, 255, .5); }
+#cargoBar[style*="--hot"] { background: var(--hot) !important; box-shadow: 0 0 8px rgba(255, 93, 115, .6); }
+#cargoText { margin-top: 6px; }
+#ores { margin-top: 9px; gap: 2px; }
+#ores li { font-size: 13.5px; gap: 8px; height: 22px; padding: 0 2px; border-radius: 5px; transition: background-color .3s; }
+#ores li i { width: 9px; height: 9px; border-radius: 50%; box-shadow: 0 0 6px currentColor; }
+#ores li img, .mi { width: 18px; height: 18px; flex: none; }
+#ores li b { font: 600 14px "Chakra Petch", sans-serif; }
+#ores li.flash { background: rgba(255, 255, 255, .08); }
+#ores li.flash b { color: #fff; text-shadow: 0 0 8px rgba(255, 255, 255, .7); }
+
+/* ---------- flight vitals (top right) ---------- */
+#flight { width: 208px; min-width: 0; }
+.speed { font-size: 28px; text-shadow: 0 0 18px rgba(127, 216, 255, .18); }
+.speed small { font: 600 11px "Chakra Petch", sans-serif !important; letter-spacing: .1em; color: var(--dim); }
+#flight .sub { font-size: 12.5px; margin-top: 3px; }
+#upText { display: none; }
+.vit { gap: 8px; margin-top: 7px; }
+.vit span { width: 40px; }
+.vit .bar, #flight .bar { height: 5px; margin: 0; border-radius: 3px; background: rgba(255, 255, 255, .08); contain: layout paint; }
+#shieldBar { background: linear-gradient(90deg, #3d8fe0, var(--sf-sh)) !important; box-shadow: 0 0 8px rgba(111, 184, 255, .55); }
+#hullBar { background: linear-gradient(90deg, #2fcf78, var(--sf-hull)) !important; box-shadow: 0 0 8px rgba(95, 255, 159, .45); }
+#hullBar.low { background: var(--hot) !important; box-shadow: 0 0 10px rgba(255, 93, 115, .7); }
+.safe { color: var(--sf-ok); } .hostile { color: var(--hot); }
+
+/* energy, inside the flight panel */
+.he { margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--sf-edge); text-align: left; }
+.he-rows { display: grid; gap: 4px; }
+.he-row { display: flex; align-items: center; gap: 8px; }
+.he-row span { width: 40px; }
+.he-pips { display: flex; gap: 3px; flex: 1; }
+.he-pips i { flex: 1; height: 7px; border-radius: 2px; background: rgba(255, 255, 255, .09); transition: background-color .15s; }
+.he-row[data-c="engines"] .he-pips i.on { background: #ffb35c; box-shadow: 0 0 6px rgba(255, 179, 92, .45); }
+.he-row[data-c="weapons"] .he-pips i.on { background: #ff7d8f; box-shadow: 0 0 6px rgba(255, 125, 143, .45); }
+.he-row[data-c="shields"] .he-pips i.on { background: var(--sf-sh); box-shadow: 0 0 6px rgba(111, 184, 255, .45); }
+.he-pips i.over { filter: brightness(1.35); }
+.he-flow { display: flex; align-items: center; gap: 8px; margin-top: 7px; }
+.he-bar { position: relative; flex: 1; height: 5px; border-radius: 3px; background: rgba(255, 255, 255, .08); container-type: inline-size; overflow: hidden; }
+.he-bar i { position: absolute; inset: 0; transform-origin: left; transform: scaleX(0); background: var(--sf-ok); border-radius: 3px; }
+.he-bar u { position: absolute; top: 0; bottom: 0; left: 0; width: 2px; margin-left: -1px; background: #fff; box-shadow: 0 0 4px #fff; }
+.he-num { font: 600 11px "Chakra Petch", sans-serif; color: var(--dim); white-space: nowrap; }
+.he-store { height: 3px; margin-top: 5px; border-radius: 2px; background: rgba(255, 255, 255, .07); overflow: hidden; }
+.he-store i { display: block; height: 100%; transform-origin: left; transform: scaleX(1); background: linear-gradient(90deg, #c79bff, #ffd27a); }
+.he.deficit .he-bar i { background: var(--sf-warn); }
+.he.lowcell .he-store i { background: var(--hot); }
+.he-warn { display: none; margin-top: 6px; font: 600 11px "Chakra Petch", sans-serif; letter-spacing: .08em; text-transform: uppercase; color: var(--hot); }
+.he.brown .he-warn { display: block; animation: sf-blink 1s steps(2, jump-none) infinite; }
+.he.brown .he-bar i { background: var(--hot); }
+
+/* ---------- crosshair & cursor ---------- */
+#reticle { width: 30px; height: 30px; margin: -15px; border: 0; border-radius: 0; }
+#reticle::before, #reticle::after { content: ""; position: absolute; inset: 0; border-radius: 50%; }
+#reticle::before { border: 1.5px solid rgba(255, 255, 255, .28); clip-path: polygon(0 0, 38% 0, 50% 50%, 62% 0, 100% 0, 100% 38%, 50% 50%, 100% 62%, 100% 100%, 62% 100%, 50% 50%, 38% 100%, 0 100%, 0 62%, 50% 50%, 0 38%); }
+#reticle::after { inset: 13.5px; background: rgba(255, 255, 255, .55); }
+#cursor { will-change: transform; width: 26px; height: 26px; margin: -13px; border-width: 1.5px; box-shadow: 0 0 10px rgba(127, 216, 255, .45), inset 0 0 6px rgba(127, 216, 255, .25); }
+
+/* ---------- target panel (top centre) ---------- */
+#target.tg { position: fixed; left: 50%; top: 14px; transform: translateX(-50%); width: 236px; padding: 9px 12px 8px; text-align: left; color: var(--dim); pointer-events: none; }
+.tg::before { left: 50% !important; margin-left: -9px; }
+.tg-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.tg-kind { flex: none; padding: 1px 5px; border-radius: 4px; background: rgba(127, 216, 255, .12); color: var(--accent); font-size: 9.5px; }
+#tName { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font: 600 14.5px "Chakra Petch", sans-serif; }
+.tg-bars { display: grid; gap: 3px; margin: 7px 0 5px; }
+.tg-bar { height: 4px; border-radius: 2px; background: rgba(255, 255, 255, .08); overflow: hidden; }
+.tg-bar i { display: block; width: 100% !important; height: 100%; transform-origin: left; transform: scaleX(1); transition: transform .12s linear; }
+.tg-bar.sh i { background: var(--sf-sh); }
+.tg-bar.hu i { background: var(--sf-hull); }
+.tg-bar.sh[hidden] { display: none; }
+#tInfo { font: 500 12px "Chakra Petch", sans-serif; letter-spacing: .04em; }
+.tg.hostile { border-color: rgba(255, 93, 115, .45); background: linear-gradient(180deg, rgba(60, 14, 26, .72), rgba(22, 8, 16, .66)); }
+.tg.hostile::before { background: var(--hot) !important; }
+.tg.hostile .tg-kind { background: rgba(255, 93, 115, .18); color: #ff8b9b; }
+.tg.hostile .tg-bar.hu i { background: var(--hot); }
+.tg.k-rock .tg-kind { background: rgba(255, 255, 255, .08); color: var(--dim); }
+.tg.k-wreck .tg-kind { background: rgba(255, 179, 107, .15); color: #ffb36b; }
+.tg.k-station .tg-kind { background: rgba(127, 216, 255, .14); }
+
+/* ---------- lock reticle ---------- */
+.hl { position: fixed; left: 0; top: 0; width: 0; height: 0; pointer-events: none; will-change: transform; z-index: 1; --c: var(--accent); }
+.hl.hostile { --c: #ff8b9b; }
+.hl.locked { --c: var(--hot); }
+.hl-box { position: absolute; left: 0; top: 0; width: 60px; height: 60px; transform: translate(-50%, -50%); transition: width .08s linear, height .08s linear; }
+.hl-box i { position: absolute; width: 26%; height: 26%; max-width: 18px; max-height: 18px; min-width: 9px; min-height: 9px; border: 2px solid var(--c); filter: drop-shadow(0 0 3px var(--c)); }
+.hl-box i:nth-child(1) { left: 0; top: 0; border-right: 0; border-bottom: 0; }
+.hl-box i:nth-child(2) { right: 0; top: 0; border-left: 0; border-bottom: 0; }
+.hl-box i:nth-child(3) { right: 0; bottom: 0; border-left: 0; border-top: 0; }
+.hl-box i:nth-child(4) { left: 0; bottom: 0; border-right: 0; border-top: 0; }
+.hl.track .hl-box i { border-width: 1.5px; opacity: .7; }
+.hl-prog { position: absolute; left: 0; top: 0; width: 80px; height: 80px; transform: translate(-50%, -50%) rotate(-90deg); overflow: visible; display: none; }
+.hl-prog circle { fill: none; stroke: var(--c); stroke-width: 2.5; stroke-dasharray: 100 100; stroke-dashoffset: 100; stroke-linecap: round; opacity: .8; vector-effect: non-scaling-stroke; }
+.hl.locking .hl-prog { display: block; }
+.hl-tag { position: absolute; left: 0; top: 0; transform: translate(-50%, 40px); white-space: nowrap; font: 700 11px "Chakra Petch", sans-serif; letter-spacing: .16em; color: var(--c); text-shadow: 0 0 6px rgba(0, 0, 0, .9); }
+.hl.locked .hl-box { animation: sf-lock .5s ease-out; }
+.hl.locked .hl-box i { border-width: 2.5px; }
+.hl.locked .hl-tag { animation: sf-blink .8s steps(2, jump-none) 3; }
+.hl-arrow { display: none; position: absolute; left: -9px; top: -9px; width: 18px; height: 18px; transform: rotate(var(--a, 0deg)); }
+.hl-arrow::before { content: ""; position: absolute; inset: 0; background: var(--c); clip-path: polygon(50% 0, 100% 85%, 50% 62%, 0 85%); filter: drop-shadow(0 0 4px var(--c)); }
+.hl.off .hl-box, .hl.off .hl-prog, .hl.off .hl-tag { display: none; }
+.hl.off .hl-arrow { display: block; }
+.hl.still .hl-box, .hl.still .hl-tag { animation: none !important; }
+@keyframes sf-lock { from { transform: translate(-50%, -50%) scale(1.5); opacity: .3; } to { transform: translate(-50%, -50%) scale(1); opacity: 1; } }
+@keyframes sf-blink { 50% { opacity: .35; } }
+
+/* ---------- damage direction ---------- */
+.hd { position: fixed; left: 50%; top: 50%; width: min(260px, 56vmin); height: min(260px, 56vmin); transform: translate(-50%, -50%); pointer-events: none; overflow: visible; }
+.hd path { fill: none; stroke-width: 6; stroke-linecap: round; filter: drop-shadow(0 0 6px rgba(255, 60, 80, .9)); }
+
+/* ---------- weapon groups (bottom centre on desktop) ---------- */
+.hw { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; gap: 6px; padding: 6px; pointer-events: none;
+  background: var(--sf-glass); border: 1px solid var(--sf-edge); border-radius: 12px; box-shadow: inset 0 1px 0 var(--sf-hi), var(--sf-shadow); }
+.wg { position: relative; display: flex; align-items: center; gap: 7px; padding: 4px 10px 4px 4px; border-radius: 8px; min-width: 116px; transition: background-color .15s, opacity .2s; opacity: .72; }
+.wg.on { background: rgba(127, 216, 255, .12); box-shadow: inset 0 -2px 0 var(--accent); opacity: 1; }
+.wg svg { width: 38px; height: 38px; flex: none; transform: rotate(-90deg); }
+.wg circle { fill: none; }
+.wg-track { stroke: rgba(255, 255, 255, .09); stroke-width: 3; }
+.wg-track.in { stroke-width: 2.5; }
+.wg-heat { stroke: var(--sf-warn); stroke-width: 3; stroke-dasharray: 100 100; stroke-dashoffset: 100; transition: stroke .2s; }
+.wg-ready { stroke: var(--accent); stroke-width: 2.5; stroke-dasharray: 100 100; stroke-dashoffset: 0; opacity: .75; }
+.wg.rdy .wg-ready { opacity: 1; filter: drop-shadow(0 0 2px var(--accent)); }
+.wg.hot .wg-heat { stroke: #ff8a5c; }
+.wg.over .wg-heat { stroke: var(--hot); animation: sf-blink .5s steps(2, jump-none) infinite; }
+.wg.over b { color: var(--hot); }
+.wg.dry b, .wg.dry .wg-ammo { color: var(--hot); }
+.wg kbd { position: absolute; left: 4px; top: 4px; width: 38px; height: 38px; display: grid; place-items: center; font: 700 14px "Chakra Petch", sans-serif; color: var(--ink); }
+.wg-t { display: grid; line-height: 1.15; }
+.wg-t b { font: 600 13px "Chakra Petch", sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 130px; }
+.wg-ammo { font: 500 11.5px "Chakra Petch", sans-serif; color: var(--dim); }
+
+/* ---------- scanner (bottom right on desktop) ---------- */
+.hr { position: fixed; right: 14px; bottom: 52px; width: 216px; height: 132px; padding: 0 !important; pointer-events: none; overflow: hidden; }
+.hr canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.hr-range { position: absolute; right: 9px; top: 6px; font: 600 10px "Chakra Petch", sans-serif; letter-spacing: .1em; color: var(--dim); }
+#hudRadar::before { left: 12px; }
+
+/* ---------- markers ---------- */
+.marker { will-change: transform; gap: 1px; }
+.marker .dot { width: 11px; height: 11px; border-width: 1.5px; box-shadow: 0 0 6px rgba(127, 216, 255, .5); }
+.marker b { font: 600 12px "Chakra Petch", sans-serif; letter-spacing: .03em; color: var(--ink); }
+.marker span { font: 500 11px "Chakra Petch", sans-serif; color: var(--dim); }
+.marker.off b, .marker.off span { opacity: .75; }
+
+/* ---------- prompt & hint ---------- */
+#prompt { bottom: 112px; padding: 7px 16px; font: 600 14px "Chakra Petch", sans-serif; letter-spacing: .03em;
+  background: var(--sf-glass); border: 1px solid rgba(127, 216, 255, .55); box-shadow: 0 0 18px rgba(127, 216, 255, .18), var(--sf-shadow); }
+#hint { font: 500 12px "Chakra Petch", sans-serif; letter-spacing: .04em; padding: 5px 10px; border: 1px solid var(--sf-edge); background: rgba(8, 12, 26, .55); }
+
+/* ---------- notices ---------- */
+#toasts { left: 14px; bottom: 14px; gap: 5px; z-index: 2; }
+.toast { display: flex; align-items: center; gap: 8px; max-width: min(380px, calc(100vw - 28px)); padding: 6px 11px 6px 8px; border-radius: 8px;
+  background: var(--sf-glass-solid); border: 1px solid var(--sf-edge); border-left: 3px solid var(--accent); box-shadow: var(--sf-shadow);
+  font-size: 13.5px; line-height: 1.3; animation: sf-in .28s cubic-bezier(.2, .9, .3, 1.2); transition: opacity .4s, transform .4s; }
+.toast img { width: 20px; height: 20px; flex: none; }
+.toast .ti { flex: none; width: 7px; height: 7px; margin: 0 4px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+.toast.warn, .toast.gold { border-color: var(--sf-edge); }
+.toast.warn { border-left-color: var(--hot); } .toast.warn .ti { background: var(--hot); box-shadow: 0 0 8px var(--hot); }
+.toast.gold { border-left-color: var(--gold); } .toast.gold .ti { background: var(--gold); box-shadow: 0 0 8px var(--gold); }
+.toast .tx { font: 700 12px "Chakra Petch", sans-serif; color: var(--gold); margin-left: 2px; }
+.toast.out { opacity: 0; transform: translateX(-16px); }
+@keyframes sf-in { from { opacity: 0; transform: translateX(-14px); } }
+#hud > #toasts { z-index: 2; }
+
+/* ---------- multiplayer panel sits above the scanner ---------- */
+#netPanel { top: auto !important; bottom: 196px; right: 14px; width: 216px; }
+
+/* ---------- shared modal & cards ---------- */
+.overlay { z-index: 10; background: radial-gradient(ellipse at center, rgba(3, 5, 12, .35), rgba(3, 4, 10, .82)); }
+#wreck { z-index: 10; }
+.card, .sf-card {
+  background: var(--sf-glass-solid); border: 1px solid var(--sf-edge); border-radius: 14px;
+  box-shadow: inset 0 1px 0 var(--sf-hi), 0 24px 60px rgba(0, 0, 0, .5); position: relative;
+  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+  scrollbar-width: thin; scrollbar-color: rgba(127, 216, 255, .3) transparent;
+}
+.card::before, .sf-card::before { content: ""; position: absolute; top: -1px; left: 24px; width: 32px; height: 2px; border-radius: 0 0 2px 2px; background: var(--accent); }
+#start .card { box-shadow: none; }
+#start .card::before { display: none; }
+#start .keys { grid-template-columns: auto 1fr auto 1fr; gap: 4px 12px; font-size: 13px; max-width: 600px; }
+.sf-modal { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; padding: 16px; background: radial-gradient(ellipse at center, rgba(3, 5, 12, .45), rgba(3, 4, 10, .85)); }
+.sf-card { width: 100%; max-width: 440px; max-height: calc(100% - 16px); overflow: auto; padding: 24px 26px; }
+.sf-card.wide { max-width: 980px; }
+.sf-card header, .card header { margin-bottom: 14px; }
+.sf-sub { color: var(--dim); margin: 0; }
+.sf-tabs { display: flex; gap: 2px; padding: 3px; border-radius: 10px; background: rgba(255, 255, 255, .04); border: 1px solid var(--sf-edge); overflow-x: auto; scrollbar-width: none; }
+.sf-tabs button { flex: 1; min-height: 38px; border: 0; border-radius: 7px; background: none; color: var(--dim); font-size: 14px; padding: 6px 14px; white-space: nowrap; }
+.sf-tabs button[aria-selected="true"] { background: rgba(127, 216, 255, .16); color: #fff; box-shadow: inset 0 -2px 0 var(--accent); }
+.sf-list { list-style: none; margin: 0; padding: 0; }
+.sf-list > li { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--sf-edge); }
+.cols section { background: rgba(255, 255, 255, .025); border-color: var(--sf-edge); }
+h3 { font-size: 13px; letter-spacing: .12em; text-transform: uppercase; }
+td { border-bottom-color: var(--sf-edge); }
+button { transition: background-color .15s, border-color .15s, box-shadow .15s, transform .08s; }
+button:active:not(:disabled) { transform: translateY(1px); }
+button.primary { box-shadow: 0 0 0 1px rgba(127, 216, 255, .4), 0 6px 18px rgba(127, 216, 255, .18); }
+button.danger { background: var(--hot); border-color: var(--hot); color: #1a0308; }
+
+/* settings sliders */
+.sf-settings { display: grid; gap: 10px; margin: 6px 0 16px; }
+.sf-settings h3 { margin: 4px 0 0; }
+.sf-vol { display: grid; grid-template-columns: 70px 1fr 38px; align-items: center; gap: 12px; font-size: 14px; }
+.sf-vol output { font: 600 13px "Chakra Petch", sans-serif; color: var(--dim); text-align: right; font-variant-numeric: tabular-nums; }
+.sf-range { -webkit-appearance: none; appearance: none; width: 100%; height: 28px; background: none; margin: 0; cursor: pointer; --v: 50%; }
+.sf-range::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(90deg, var(--accent) var(--v), rgba(255, 255, 255, .12) var(--v)); }
+.sf-range::-moz-range-track { height: 4px; border-radius: 2px; background: rgba(255, 255, 255, .12); }
+.sf-range::-moz-range-progress { height: 4px; border-radius: 2px; background: var(--accent); }
+.sf-range::-webkit-slider-thumb { -webkit-appearance: none; width: 18px; height: 18px; margin-top: -7px; border-radius: 50%; background: #eaf2ff; border: 3px solid var(--accent); box-shadow: 0 0 8px rgba(127, 216, 255, .6); }
+.sf-range::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; background: #eaf2ff; border: 3px solid var(--accent); }
+.sf-range:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+
+/* help overlay becomes a two-column settings hub on wide screens */
+#help .card { max-width: 680px; }
+@media (min-width: 720px) { #help .keys { grid-template-columns: auto 1fr auto 1fr; gap: 6px 14px; font-size: 13.5px; } }
+#help .sf-sec + .sf-sec { margin-top: 6px; padding-top: 14px; border-top: 1px solid var(--sf-edge); }
+
+/* ---------- pause menu ---------- */
+#pause .sf-card { max-width: 360px; text-align: center; padding: 28px 26px 22px; }
+#pause h2 { font-size: 34px; letter-spacing: .06em; text-transform: uppercase; margin: 0 0 2px; }
+#pause .sf-sub { margin-bottom: 20px; font-size: 13px; }
+#pause .sf-menu { display: grid; gap: 8px; }
+#pause .sf-menu button { width: 100%; }
+body.paused canvas#c { cursor: default; }
+body.paused #cursor { display: none; }
+
+/* ---------- start screen ---------- */
+#start { overflow: hidden; }
+.sf-parallax { position: absolute; inset: -40px; pointer-events: none; z-index: -1; }
+.sf-parallax i { position: absolute; inset: 0; will-change: transform; background-repeat: repeat; opacity: .55; }
+.sf-parallax i:nth-child(1) { background-image: radial-gradient(1px 1px at 20px 30px, #fff, transparent), radial-gradient(1px 1px at 140px 90px, #cfe3ff, transparent), radial-gradient(1.5px 1.5px at 90px 160px, #fff, transparent), radial-gradient(1px 1px at 210px 210px, #ffe6c7, transparent); background-size: 240px 240px; opacity: .35; }
+.sf-parallax i:nth-child(2) { background-image: radial-gradient(1.5px 1.5px at 60px 80px, #fff, transparent), radial-gradient(2px 2px at 300px 250px, #bfe6ff, transparent), radial-gradient(1.5px 1.5px at 220px 40px, #fff, transparent); background-size: 380px 380px; opacity: .5; }
+#start > .card { position: relative; z-index: 1; }
+.sf-kicker { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; font: 600 12px "Chakra Petch", sans-serif; letter-spacing: .32em; text-transform: uppercase; color: var(--accent); }
+.sf-kicker::before { content: ""; width: 28px; height: 2px; background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+#start h1 { font-size: clamp(44px, 7.2vw, 82px); letter-spacing: .04em; text-transform: uppercase; margin-bottom: 10px; line-height: .95;
+  background: linear-gradient(180deg, #ffffff 0%, #d7efff 45%, #6fc6f2 100%); -webkit-background-clip: text; background-clip: text;
+  filter: drop-shadow(0 4px 24px rgba(127, 216, 255, .25)); position: relative; }
+#start .lead { font-size: 16px; color: #c3d1e6; }
+#start .keys { padding: 12px 14px; border-radius: 10px; background: rgba(8, 12, 26, .5); border: 1px solid var(--sf-edge); }
+#showcase { position: fixed; right: 4vw; bottom: 5vh; z-index: 1; min-width: 230px; padding: 12px 16px; pointer-events: none; }
+#showcase .sf-label { color: var(--accent); }
+#showcase b { display: block; font: 600 18px "Chakra Petch", sans-serif; margin: 2px 0 8px; }
+#showcase dl { display: grid; grid-template-columns: repeat(4, auto); gap: 2px 14px; margin: 0; }
+#showcase dt { font: 600 9.5px "Chakra Petch", sans-serif; letter-spacing: .12em; text-transform: uppercase; color: var(--dim); }
+#showcase dd { margin: 0; font: 600 15px "Chakra Petch", sans-serif; font-variant-numeric: tabular-nums; grid-row: 2; }
+
+/* ---------- touch and small screens ---------- */
+@media (pointer: coarse) {
+  .panel, .sf-glass, .card, .sf-card { -webkit-backdrop-filter: none; backdrop-filter: none; }
+  #help .card { display: flex; flex-direction: column; }
+  #help .card > h2 { order: -2; }
+  #sfSettings { order: -1; margin-bottom: 10px; }
+  .panel, .sf-glass { background: linear-gradient(180deg, rgba(14, 21, 40, .84), rgba(8, 12, 26, .8)); }
+  #hint { display: none; }
+}
+@media (pointer: coarse), (max-height: 560px), (max-width: 760px) {
+  #hud .panel { padding: 8px 10px; }
+  #cargo { top: max(8px, env(safe-area-inset-top)); left: max(8px, env(safe-area-inset-left)); width: 172px; }
+  .credits { font-size: 21px; }
+  #ores { display: none; }
+  #cargo .bar { margin-top: 7px; }
+  #flight { top: max(8px, env(safe-area-inset-top)); right: max(8px, env(safe-area-inset-right)); width: 168px; }
+  .speed { font-size: 21px; }
+  #flight .sub { font-size: 11.5px; }
+  .vit { margin-top: 5px; }
+  .he { margin-top: 7px; padding-top: 7px; }
+  .he-rows { grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .he-row { flex-direction: column; align-items: stretch; gap: 2px; }
+  .he-row span { width: auto; font-size: 9px; }
+  .he-pips { gap: 2px; }
+  .he-pips i { height: 4px; }
+  .he-flow { margin-top: 5px; }
+  .he-num { display: none; }
+  /* scanner under the vitals on the right edge, clear of the thumb zones */
+  .hr { top: 128px; bottom: auto; right: max(8px, env(safe-area-inset-right)); width: 168px; height: 92px; }
+  #hud:has(#hudEnergy:not([hidden])) .hr { top: 176px; }
+  /* weapons strip and target at the top centre */
+  .hw { top: max(8px, env(safe-area-inset-top)); bottom: auto; padding: 4px; gap: 4px; }
+  .wg { min-width: 0; padding: 2px 6px 2px 2px; gap: 4px; }
+  .wg svg, .wg kbd { width: 32px; height: 32px; }
+  .wg kbd { left: 2px; top: 2px; font-size: 12px; }
+  .wg-t b { display: none; }
+  .wg.on .wg-t b { display: block; font-size: 11.5px; max-width: 76px; }
+  .wg-ammo { font-size: 10.5px; }
+  #target.tg { top: 60px; width: 200px; padding: 7px 10px 6px; }
+  #hud:not(:has(#hudWeapons:not([hidden]))) #target.tg { top: max(8px, env(safe-area-inset-top)); }
+  /* notices drop from the top centre instead of the bottom-left thumb zone */
+  /* notices drop down under the cargo panel instead of the bottom-left thumb zone */
+  #toasts { left: max(8px, env(safe-area-inset-left)); top: 86px; bottom: auto; flex-direction: column; align-items: flex-start; width: min(300px, calc(50vw - 120px)); }
+  #toasts .toast:nth-child(n+4) { display: none; }
+  .toast { max-width: 100%; }
+  .toast { font-size: 12.5px; padding: 5px 10px 5px 7px; }
+  .toast img { width: 17px; height: 17px; }
+  #prompt { bottom: auto; top: 46%; transform: translate(-50%, 70px); font-size: 13px; }
+  #netPanel { bottom: auto !important; top: 260px !important; right: max(8px, env(safe-area-inset-right)); width: 168px; }
+  #showcase { display: none; }
+  #start .keys { display: none; }
+  #start h1 { font-size: clamp(36px, 10vw, 56px); }
+  #start .lead { font-size: 14px; margin: 6px 0 10px; }
+  .sf-kicker { font-size: 10.5px; letter-spacing: .24em; margin-bottom: 4px; }
+}
+/* portrait phones: two columns under a full-width weapons strip, notices below */
+@media (orientation: portrait) and (max-width: 600px) {
+  #hud { --hw: 0px; }
+  #hud:has(#hudWeapons:not([hidden])) { --hw: 50px; }
+  #cargo, #flight { top: calc(max(8px, env(safe-area-inset-top)) + var(--hw)); width: calc(50vw - 12px); }
+  #flight .sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .vit span { width: 34px; }
+  .hr, #hud:has(#hudEnergy:not([hidden])) .hr { top: calc(96px + var(--hw)); left: max(8px, env(safe-area-inset-left)); right: auto; width: calc(50vw - 12px); height: 84px; }
+  .hw { max-width: calc(100vw - 16px); }
+  .wg .wg-t b, .wg.on .wg-t b { display: none; }
+  .wg { padding-right: 8px; }
+  #target.tg, #hud:not(:has(#hudWeapons:not([hidden]))) #target.tg { top: calc(196px + var(--hw)); width: min(300px, calc(100vw - 16px)); }
+  #toasts { top: calc(262px + var(--hw)); width: calc(100vw - 16px); }
+  #netPanel { top: calc(190px + var(--hw)) !important; }
+}
+@media (max-height: 460px) {
+  #start .lead { display: none; }
+  .sf-card { padding: 16px 18px; }
+  #pause h2 { font-size: 26px; }
+  #pause .sf-sub { margin-bottom: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .toast, .hl-box, #ores li { animation: none !important; transition: none !important; }
+  .he.brown .he-warn, .wg.over .wg-heat, #hullBar.low { animation: none !important; }
+  .sf-parallax i { transform: none !important; }
+}
+/* large monitors: scale the HUD panels up a step so they keep the same visual weight */
+@media (min-width: 1800px) and (min-height: 1000px) and (pointer: fine) {
+  #cargo, #flight, #target.tg, .hr, #netPanel, .hw, #toasts, #prompt, #hint { zoom: 1.2; }
+}
