@@ -165,15 +165,70 @@ function prism() {
   return { g, spin, blink };
 }
 
+// [world] Anvil Yards: a capital drydock. Open truss gantries around a half-built capital hull.
+function anvil() {
+  const g = new THREE.Group(), spin = [], blink = [];
+  const beamMat = hull(20, 1, '#a8aeb8', 1.2);
+  for (const sx of [1, -1]) for (const sy of [1, -1]) {
+    const b = new THREE.Mesh(new THREE.BoxGeometry(14, 14, 620), beamMat);
+    b.position.set(sx * 120, sy * 80, 0); g.add(b);
+  }
+  for (let i = 0; i < 9; i++) {
+    const z = -280 + i * 70;
+    for (const sy of [1, -1]) { const r = new THREE.Mesh(new THREE.BoxGeometry(254, 8, 8), dark); r.position.set(0, sy * 80, z); g.add(r); }
+    for (const sx of [1, -1]) { const r = new THREE.Mesh(new THREE.BoxGeometry(8, 174, 8), dark); r.position.set(sx * 120, 0, z); g.add(r); }
+  }
+  // the capital hull on the slipway: finished plating toward the bow, bare ribs aft
+  const hullMat = hull(8, 2, '#8d96a3', 0.6);
+  const bow = new THREE.Mesh(new THREE.CylinderGeometry(20, 62, 220, 8, 1).rotateX(Math.PI / 2), hullMat);
+  bow.position.z = -170; bow.scale.y = 0.62; g.add(bow);
+  const mid = new THREE.Mesh(new THREE.BoxGeometry(110, 70, 120), hullMat);
+  mid.position.z = 0; g.add(mid);
+  for (let i = 0; i < 6; i++) {
+    const rib = new THREE.Mesh(new THREE.TorusGeometry(58, 3.5, 6, 24, Math.PI * 1.2), dark);
+    rib.position.z = 80 + i * 32; rib.rotation.z = -Math.PI * 0.1; rib.scale.y = 0.75; g.add(rib);
+  }
+  const keel = new THREE.Mesh(new THREE.BoxGeometry(10, 10, 220), dark);
+  keel.position.set(0, -42, 160); g.add(keel);
+  // hab block, crane and welding arcs
+  const hab = new THREE.Mesh(new THREE.BoxGeometry(90, 60, 110), hull(3, 1, '#c7ccd4', 2));
+  hab.position.set(0, 160, -40); g.add(hab);
+  g.add(tube(new THREE.Vector3(0, 88, -40), new THREE.Vector3(0, 130, -40), 7, dark));
+  const crane = new THREE.Group();
+  const arm = new THREE.Mesh(new THREE.BoxGeometry(6, 6, 240), dark); arm.position.z = 60; crane.add(arm);
+  crane.position.set(0, 96, 0); g.add(crane); spin.push({ obj: crane, axis: 'y', speed: 0.04 });
+  const weld = glow('#9fd8ff', 9);
+  for (let i = 0; i < 4; i++) {
+    const w = new THREE.Mesh(new THREE.SphereGeometry(2.5, 8, 6), weld);
+    w.position.set((i % 2 ? 1 : -1) * 55, (i < 2 ? 1 : -1) * 30, 90 + i * 30); g.add(w);
+    blink.push({ mesh: w, phase: i * 0.29 });
+  }
+  const pts = [];
+  for (const sx of [1, -1]) for (const sy of [1, -1]) for (const z of [-310, 310]) pts.push(new THREE.Vector3(sx * 120, sy * 80, z));
+  blinkers(g, pts, blink);
+  guides(g, [[1, 0], [-1, 0]].map(([x]) => lane(16, i => new THREE.Vector3(x * 60, -110, -420 + i * 26))), '#ffd27a');
+  return { g, spin, blink };
+}
+
+// [world] Economy data per station. prices: multiplier on MATERIALS[k].value (missing = 1).
+// sells: specialities stocked deep and sold cheap. wants: what the contract board asks for.
+// refinery: recipe ids from world/economy.js. yardTier: largest part tier the shipyard can build.
 export const STATION_DEFS = [
   { id: 'haven', name: 'Haven Ring', blurb: 'Frontier hub. Fair prices for everything.', pos: [0, 0, -450], make: haven,
-    prices: { iron: 1, copper: 1, ice: 1, titanium: 1, crystal: 1 }, wants: ['iron', 'copper', 'ice'] },
-  { id: 'forge', name: 'Forge Spire', blurb: 'Smelters run day and night. Pays well for metals.', pos: [2700, 150, -2300], make: forge,
-    prices: { iron: 1.45, copper: 1.3, ice: 0.8, titanium: 1.5, crystal: 0.9 }, wants: ['iron', 'titanium', 'copper'] },
-  { id: 'harbor', name: 'Ice Harbor', blurb: 'Water refinery under the glow of Thale.', pos: [-3300, -300, 1500], make: harbor,
-    prices: { iron: 0.9, copper: 1.1, ice: 1.8, titanium: 1, crystal: 1.1 }, wants: ['ice', 'copper'] },
-  { id: 'prism', name: 'Prism Exchange', blurb: 'Crystal brokers who ask few questions.', pos: [1800, 500, 3900], make: prism,
-    prices: { iron: 0.8, copper: 1.1, ice: 1, titanium: 1.25, crystal: 1.8 }, wants: ['crystal', 'titanium'] },
+    prices: { iron: 1, copper: 1, ice: 1, titanium: 1, crystal: 1, iridium: 0.95, helium3: 0.95, exotic: 0.9, plates: 1, circuits: 1.05, optics: 1.05, cores: 1.1 },
+    wants: ['iron', 'copper', 'ice'], sells: ['plates'], refinery: ['plates'], yardTier: 2 },
+  { id: 'forge', name: 'Forge Spire', blurb: 'Smelters run day and night. Pays well for metals and stamps out alloy plate.', pos: [2700, 150, -2300], make: forge,
+    prices: { iron: 1.45, copper: 1.3, ice: 0.8, titanium: 1.5, crystal: 0.9, iridium: 1.35, helium3: 0.85, exotic: 1, plates: 0.82, circuits: 1, optics: 1.1, cores: 1.15 },
+    wants: ['iron', 'titanium', 'copper', 'iridium'], sells: ['plates'], refinery: ['plates', 'circuits'], yardTier: 3 },
+  { id: 'harbor', name: 'Ice Harbor', blurb: 'Water refinery under the glow of Thale. Grinds lenses and buys gas.', pos: [-3300, -300, 1500], make: harbor,
+    prices: { iron: 0.9, copper: 1.1, ice: 1.8, titanium: 1, crystal: 1.1, iridium: 1, helium3: 1.5, exotic: 1.05, plates: 1.1, circuits: 1.1, optics: 0.82, cores: 1.1 },
+    wants: ['ice', 'copper', 'helium3'], sells: ['optics'], refinery: ['optics', 'plates'], yardTier: 2 },
+  { id: 'prism', name: 'Prism Exchange', blurb: 'Crystal brokers who ask few questions. Circuit foundries and a back room full of data cores.', pos: [1800, 500, 3900], make: prism,
+    prices: { iron: 0.8, copper: 1.1, ice: 1, titanium: 1.25, crystal: 1.8, iridium: 1.15, helium3: 1.05, exotic: 1.6, plates: 1.05, circuits: 0.82, optics: 0.95, cores: 1.2 },
+    wants: ['crystal', 'titanium', 'exotic'], sells: ['circuits', 'optics'], refinery: ['circuits', 'optics'], yardTier: 2, coreBroker: true },
+  { id: 'anvil', name: 'Anvil Yards', blurb: 'Capital drydock on the far side of the belt. Builds hulls of any size and pays top rates for iridium.', pos: [-5200, 600, -5600], make: anvil,
+    prices: { iron: 1.1, copper: 1.1, ice: 0.9, titanium: 1.3, crystal: 1.1, iridium: 1.6, helium3: 1.3, exotic: 1.4, plates: 1.25, circuits: 1.25, optics: 1.2, cores: 0.9 },
+    wants: ['iridium', 'plates', 'circuits', 'helium3'], sells: ['cores'], refinery: ['cores', 'plates'], yardTier: 4 },
 ];
 
 export function createStations(scene) {

@@ -34,14 +34,14 @@
   <div id="prompt" hidden></div>
   <div id="toasts"></div>
   <div id="hotbar" hidden></div>
-  <div id="hint">H controls · B build · F dock · M mute</div>
+  <div id="hint">H controls · B build · F dock · N scan · G salvage · M mute</div>
 </div>
 <div id="wreck" hidden><div><h2>Ship destroyed</h2><p>Your cargo is lost. Haven Ring is rebuilding your ship.</p></div></div>
 
 <div id="start" class="overlay">
   <div class="card">
     <h1>Starforge</h1>
-    <p class="lead">An open sector of space is yours. Mine asteroids for iron, copper, ice, titanium and crystal. Sell at four stations, upgrade your ship and build your own outpost, block by block. Stay near the stations, because raiders hunt the deep belt.</p>
+    <p class="lead">An open sector of space is yours. Mine asteroids and planetesimals, siphon gas, salvage derelicts and brave the anomalies for exotic matter. Trade and refine at five stations, earn licences and data cores, and build your ship from what you find. Raiders hunt the deep belt.</p>
     <div id="lobby">
       <label class="small">Pilot name<input id="pname" maxlength="16" autocomplete="nickname" spellcheck="false"></label>
       <div class="row"><button id="launch" class="primary">Play solo</button><button id="hostBtn" type="button">Host game</button></div>
@@ -62,15 +62,11 @@
 </div>
 
 <div id="station" class="overlay" hidden>
-  <div class="card wide">
-    <header><h2 id="stName"></h2><p id="stBlurb"></p></header>
-    <div class="cols">
-      <section><h3>Market</h3><table id="market"></table><button id="sellAll" class="primary">Sell all cargo</button></section>
-      <section><h3>Ship upgrades</h3><div id="upgrades"></div></section>
-      <section><h3>Contract</h3><div id="contract"></div></section>
-    </div>
-    <button id="openYard" class="primary">Shipyard: rebuild your ship</button>
-    <button id="undock" class="ghost">Undock (F)</button>
+  <div class="card wide st-card">
+    <header class="st-head"><div><h2 id="stName"></h2><p id="stBlurb"></p></div><div class="st-wallet"><b id="stCredits"></b><small id="stHold"></small></div></header>
+    <nav id="stTabs" class="st-tabs" role="tablist" aria-label="Station services"></nav>
+    <div id="stBody" class="st-body"></div>
+    <div class="st-foot"><button id="openYard" class="primary">Shipyard: rebuild your ship</button><button id="undock" class="ghost">Undock (F)</button></div>
   </div>
 </div>
 

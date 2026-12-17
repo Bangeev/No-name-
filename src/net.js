@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { Peer } from 'peerjs';
 import { createShipFromBlueprint } from './shipdesign.js';
 import { BLOCKS } from './build.js';
+import { WS_KEY } from './world/state.js'; // [world]
 import './net.css';
 
 export const NET = {
@@ -290,6 +291,7 @@ export function createNet(g) {
       for (const p of parts(g.build.serialize())) safeSend(c.conn, ['wb', p]);
       for (const p of parts([...g.depleted])) safeSend(c.conn, ['wd', p]);
       for (const p of parts([...dmg])) safeSend(c.conn, ['wm', p]);
+      for (const p of parts(g.world?.netValues() || [])) safeSend(c.conn, ['ww', p]); // [world]
       safeSend(c.conn, ['wend']);
       hostSendAll(['join', c.pid, c.name, c.ci, app, 0], c);
       addRemote(c.pid, c.name, c.ci, app, false);
@@ -325,6 +327,25 @@ export function createNet(g) {
           if (cur.id === 'core') { safeSend(c.conn, ['b', x, y, z, 'core']); return; }
           g.build.remove(k); g.build.rebuild(); hostSendAll(['x', x, y, z], c);
         }
+        return;
+      }
+      // [world] shared-world values (veins, shards, gas pockets): lower-only, like rocks
+      case 'wv': {
+        if (raw || !take(c.b.rock)) return;
+        const key = m[1], f = m[2];
+        if (typeof key !== 'string' || !WS_KEY.test(key) || typeof f !== 'number' || !(f >= 0 && f <= 1)) return;
+        if (key.startsWith('wc:')) return; // containers only change through a claim
+        if (g.world?.netApply(key, f)) hostSendAll(['wv', key, f], c);
+        return;
+      }
+      // [world] salvage claim: the host decides who gets a container
+      case 'wc': {
+        if (raw || !take(c.b.misc)) return;
+        const key = m[1];
+        if (typeof key !== 'string' || !WS_KEY.test(key)) return;
+        const ok = !!g.world?.netClaim(key);
+        safeSend(c.conn, ['wg', key, ok ? 1 : 0]);
+        if (ok) hostSendAll(['wv', key, 0], c);
         return;
       }
       case 'c': {
@@ -377,7 +398,7 @@ export function createNet(g) {
         if (hostConn !== conn) return;
         setStatus(`Joining room ${code}…`);
         hostDc = stateChannel(conn, d => onHostMsg(d, true));
-        joinBuf = { blocks: [], depleted: [], dmg: [] };
+        joinBuf = { blocks: [], depleted: [], dmg: [], ws: [] };
         hostSeen = now();
         safeSend(conn, ['hi', PROTO, myName, cleanAppearance(g.getAppearance?.())]);
       });
@@ -413,6 +434,7 @@ export function createNet(g) {
         case 'wb': if (Array.isArray(m[1])) for (const b of m[1]) if (joinBuf.blocks.length < 30000 && Array.isArray(b) && isInt(b[0], 4096) && isInt(b[1], 4096) && isInt(b[2], 4096) && (BLOCK_IDS.has(b[3]) || b[3] === 'core')) joinBuf.blocks.push([b[0], b[1], b[2], b[3]]); return;
         case 'wd': if (Array.isArray(m[1])) for (const id of m[1]) if (joinBuf.depleted.length < 200000 && typeof id === 'string' && ROCK_ID.test(id)) joinBuf.depleted.push(id); return;
         case 'wm': if (Array.isArray(m[1])) for (const e of m[1]) if (joinBuf.dmg.length < 20000 && Array.isArray(e) && typeof e[0] === 'string' && ROCK_ID.test(e[0]) && e[1] > 0 && e[1] < 1) joinBuf.dmg.push([e[0], e[1]]); return;
+        case 'ww': if (Array.isArray(m[1])) for (const e of m[1]) if (joinBuf.ws.length < 20000 && Array.isArray(e) && typeof e[0] === 'string' && WS_KEY.test(e[0]) && typeof e[1] === 'number' && e[1] >= 0 && e[1] < 1) joinBuf.ws.push([e[0], e[1]]); return; // [world]
         case 'wend': if (joinBuf.ok) enterRoom(); return;
       }
       return;
@@ -425,6 +447,8 @@ export function createNet(g) {
       case 'b': if (isInt(m[1], 4096) && isInt(m[2], 4096) && isInt(m[3], 4096) && (BLOCK_IDS.has(m[4]) || m[4] === 'core')) { g.build.set(m[1], m[2], m[3], m[4]); g.build.rebuild(); } return;
       case 'x': if (isInt(m[1], 4096) && isInt(m[2], 4096) && isInt(m[3], 4096)) { const k = g.build.key(m[1], m[2], m[3]); if (g.build.blocks.has(k)) { g.build.remove(k); g.build.rebuild(); } } return;
       case 'c': { const r = remotes.get(m[1]); const text = clean(m[2], 140); if (r && text) chatLine(r.name, r.color, text); return; }
+      case 'wv': if (typeof m[1] === 'string' && WS_KEY.test(m[1]) && typeof m[2] === 'number' && m[2] >= 0 && m[2] <= 1) g.world?.netApply(m[1], m[2]); return; // [world]
+      case 'wg': if (typeof m[1] === 'string' && WS_KEY.test(m[1])) g.world?.netClaimResult(m[1], m[2] === 1); return; // [world]
       case 'ap': if (remotes.has(m[1])) setAppearance(m[1], cleanAppearance(m[2])); return;
       case 'p': safeSend(hostConn, ['P', m[1]]); return;
       case 'P': if (typeof m[1] === 'number') { rtt = Math.max(0, Math.min(9999, now() - m[1])); renderPlayers(); } return;
@@ -444,6 +468,7 @@ export function createNet(g) {
     soloWorld = { blocks: g.build.serialize(), depleted: [...g.depleted] };
     dmg.clear();
     g.loadWorld({ blocks: jb.blocks, depleted: jb.depleted });
+    g.world?.netEnterShared(jb.ws); // [world]
     for (const [id, f] of jb.dmg) dmg.set(id, f);
     applyPendingRocks(true);
     if (jb.at) { g.ship.pos.set(jb.at[0] + 40, jb.at[1] + 12, jb.at[2] + 40); g.ship.vel.set(0, 0, 0); }
@@ -460,6 +485,7 @@ export function createNet(g) {
     if (role !== 'guest') return;
     teardown();
     if (soloWorld) { const w = soloWorld; soloWorld = null; g.loadWorld(w); }
+    g.world?.netLeaveShared(); // [world]
     g.mouse.lmb = false;
     banner(msg + ' You are back in your own world, playing solo.');
     chatLine(null, '', msg);
@@ -783,6 +809,12 @@ export function createNet(g) {
       if (role === 'host') hostSendAll(['x', b.x, b.y, b.z]);
       else if (role === 'guest') safeSend(hostConn, ['x', b.x, b.y, b.z]);
     },
+    // [world] shared-world values and salvage claims
+    worldValue(key, f) {
+      if (role === 'host') hostSendAll(['wv', key, f]);
+      else if (role === 'guest') safeSend(hostConn, ['wv', key, f]);
+    },
+    worldClaim(key) { if (role === 'guest') safeSend(hostConn, ['wc', key]); },
     get soloWorld() { return soloWorld; },
     // for the UI and tests
     get role() { return role; }, get room() { return room; }, get pid() { return myPid; },

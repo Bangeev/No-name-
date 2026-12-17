@@ -27,6 +27,7 @@ import { createLegacyRuntime, createRaiderRuntime } from './systems/legacy-adapt
 import { createPowerUI, POWER_KEYS } from './systems/power-ui.js'; // [shields]
 import { createForceFields } from './systems/forcefields.js'; // [shields]
 import { createCosmic } from './systems/cosmic.js'; // [shields]
+import { createWorld } from './world/index.js'; // [world]
 
 {
 const $ = id => document.getElementById(id);
@@ -76,7 +77,7 @@ fx.init(scene);
 
 // ---------- game state ----------
 const fresh = () => ({ v: 1, credits: 150, cargo: Object.fromEntries(ORE_IDS.map(k => [k, 0])), up: { laser: 0, cargo: 0, engine: 0, shield: 0 }, hull: HULL_MAX, kills: 0,
-  blocks: starterOutpost(...OUTPOST_CELL), depleted: [], contracts: {}, ship: null });
+  blocks: starterOutpost(...OUTPOST_CELL), depleted: [], contracts: {}, ship: null, world: null }); // [world] S.world: universe state
 let S;
 const depleted = new Set();
 const build = new BuildSystem(scene);
@@ -147,10 +148,11 @@ const KEYS = [
   ['Mouse', 'Steer toward the cursor'], ['W / S', 'Thrust forward / reverse'], ['A / D', 'Strafe'], ['Space / C', 'Rise / sink'],
   ['Q / E', 'Roll'], ['Shift', 'Boost'], ['Arrows', 'Turn without the mouse'], ['Left click', 'Mining laser (also burns raiders)'],
   ['B', 'Build mode: 1–7 pick block, click place, right click remove, wheel sets distance'], ['F', 'Dock near a station'],
+  ['N', 'Scanner pulse: find wrecks, planetesimals, anomalies and deposits'], ['G (hold)', 'Salvage a container next to you'], // [world]
   ['V', 'Chase or cockpit camera'], ['H', 'Controls'], ['M', 'Mute'], ['Esc', 'Pause menu'], ...POWER_KEYS, // [ui] [shields]
 ];
 for (const id of ['keys1', 'keys2']) $(id).innerHTML = KEYS.map(([k, d]) => `<kbd>${k}</kbd><span>${d}</span>`).join('');
-$('ores').innerHTML = ORE_IDS.map(k => `<li id="ore-${k}"><img src="${materialIcon(k)}" alt="">${ORES[k].name}<b>0</b></li>`).join(''); // [ui] material icons
+// [world] the cargo list (#ores) is drawn by world/cargohud.js
 $('hotbar').innerHTML = BLOCKS.map((b, i) => `<div class="slot" id="slot-${i}"><kbd>${i + 1}</kbd><div class="sw" style="background:${b.color}"></div><b>${b.name}</b>${Object.entries(b.cost).map(([k, n]) => `${n} ${ORES[k].name}`).join(' + ')}</div>`).join('');
 
 function refreshCargo(flash) {
@@ -159,11 +161,7 @@ function refreshCargo(flash) {
   $('cargoBar').style.width = Math.min(100, (u / c) * 100) + '%';
   $('cargoBar').style.background = u >= c ? 'var(--hot)' : '';
   $('cargoText').textContent = `${u} / ${c} cargo`;
-  for (const k of ORE_IDS) {
-    const li = $('ore-' + k);
-    li.querySelector('b').textContent = S.cargo[k];
-    if (flash === k) { li.classList.add('flash'); clearTimeout(li._t); li._t = setTimeout(() => li.classList.remove('flash'), 300); }
-  }
+  world.refreshCargo(S.cargo, flash); // [world]
   $('upText').textContent = `Laser ${S.up.laser + 1} · Hold ${S.up.cargo + 1} · Engine ${S.up.engine + 1} · Shield ${S.up.shield + 1}`;
   refreshHotbar();
 }
@@ -293,9 +291,8 @@ function tryDock() {
   setMode('docked'); sfx.dock(); // [ui]
   if (S.hull < hullMax()) toast(`Hull repaired at ${st.name}`, 'gold');
   S.hull = hullMax(); shields.refill(playerRt); power.refill(); refreshVitals(); // [shields]
-  if (!S.contracts[st.id]) S.contracts[st.id] = makeContract(st);
   $('station').hidden = false;
-  renderStation();
+  world.onDock(st); // [world] collects refinery jobs, fills the contract board, renders the overlay
   save();
 }
 function undock() { $('station').hidden = true; docked = null; setMode('flight'); }
@@ -320,55 +317,11 @@ $('openYard').onclick = () => {
   yard.open({ blocks: decodeBlueprint(S.blueprint) || starterBlocks(), cargo: S.cargo, up: S.up, stationName: docked.name });
 };
 // [/shipyard]
-function price(st, k) { return Math.max(1, Math.round(ORES[k].value * st.prices[k])); }
-function makeContract(st) {
-  const ore = st.wants[Math.floor(Math.random() * st.wants.length)];
-  const amount = 8 + Math.floor(Math.random() * 6) * 4 + (ore === 'crystal' ? 0 : 8);
-  return { ore, amount, reward: Math.round(amount * ORES[ore].value * 2.3 / 5) * 5 };
-}
-function renderStation() {
-  const st = docked;
-  $('stName').textContent = st.name; $('stBlurb').textContent = st.blurb;
-  $('market').innerHTML = '<tr><td>Ore</td><td>Price</td><td>Hold</td><td></td></tr>' + ORE_IDS.map(k => {
-    const p = price(st, k), m = st.prices[k];
-    return `<tr><td><i style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${ORES[k].color};margin-right:6px"></i>${ORES[k].name}</td>
-      <td class="${m > 1.05 ? 'good' : m < 0.95 ? 'bad' : ''}">${p}</td><td>${S.cargo[k]}</td>
-      <td><button data-sell="${k}" ${S.cargo[k] ? '' : 'disabled'}>Sell</button></td></tr>`;
-  }).join('');
-  $('sellAll').disabled = !used();
-  $('upgrades').innerHTML = Object.entries(UPGRADES).map(([k, u]) => {
-    const lvl = S.up[k], cost = upCost(k, lvl), maxed = lvl >= MAX_UP;
-    return `<div class="up"><div><b>${u.name}</b><small>${u.desc}</small><div class="pips">${Array.from({ length: MAX_UP + 1 }, (_, i) => `<i class="${i <= lvl ? 'on' : ''}"></i>`).join('')}</div></div>
-      <button data-up="${k}" ${maxed || S.credits < cost ? 'disabled' : ''}>${maxed ? 'Max' : cost + ' cr'}</button></div>`;
-  }).join('');
-  const c = S.contracts[st.id];
-  $('contract').innerHTML = `<p>Deliver <b>${c.amount} ${ORES[c.ore].name}</b> for <b style="color:var(--gold)">${c.reward} credits</b>.</p>
-    <p class="small">You have ${S.cargo[c.ore]}. Contracts pay more than the market.</p>
-    <button class="primary" id="deliver" ${S.cargo[c.ore] >= c.amount ? '' : 'disabled'}>Deliver</button>`;
-}
-$('station').addEventListener('click', e => {
-  const b = e.target.closest('button'); if (!b || !docked) return;
-  if (b.dataset.sell) { const k = b.dataset.sell; sell(k, S.cargo[k]); }
-  else if (b.dataset.up) {
-    const k = b.dataset.up, cost = upCost(k, S.up[k]);
-    if (S.credits >= cost && S.up[k] < MAX_UP) { S.credits -= cost; S.up[k]++; sfx.blip(660, 0.25, 'triangle', 0.2); toast(`${UPGRADES[k].name} upgraded to level ${S.up[k] + 1}`, 'gold'); }
-  } else if (b.id === 'sellAll') { ORE_IDS.forEach(k => sell(k, S.cargo[k], true)); sfx.blip(990, 0.2); }
-  else if (b.id === 'deliver') {
-    const c = S.contracts[docked.id];
-    if (S.cargo[c.ore] >= c.amount) {
-      S.cargo[c.ore] -= c.amount; S.credits += c.reward;
-      toast(`Contract done: +${c.reward} credits`, 'gold'); sfx.blip(520, 0.4, 'triangle', 0.25);
-      S.contracts[docked.id] = makeContract(docked);
-    }
-  }
-  refreshCargo(); renderStation(); save();
-});
-function sell(k, n, quiet) {
-  if (!n) return;
-  const gain = n * price(docked, k);
-  S.cargo[k] -= n; S.credits += gain;
-  if (!quiet) sfx.blip(990, 0.15);
-  toast(`Sold ${n} ${ORES[k].name} for ${gain} credits`, 'gold');
+// [world] markets, contracts and the tabbed overlay live in world/stationui.js and world/economy.js
+function renderStation() { if (docked) world.renderStation(docked); }
+function buyUpgrade(k) {
+  const cost = upCost(k, S.up[k]);
+  if (S.credits >= cost && S.up[k] < MAX_UP) { S.credits -= cost; S.up[k]++; sfx.blip(660, 0.25, 'triangle', 0.2); toast(`${UPGRADES[k].name} upgraded to level ${S.up[k] + 1}`, 'gold'); }
 }
 
 // ---------- building ----------
@@ -446,13 +399,14 @@ function updateMining(dt, t) {
     hit = lockHit;
   } else {
     lock = null;
-    hit = field.raycast(ray, ship.pos, laserRange() + 60);
+    hit = world.raycast(ray, ship.pos, laserRange() + 60, field); // [world] rocks, planetesimal veins, exotic shards
     if (hit && hit.point.distanceTo(ship.pos) > laserRange()) hit = null;
     if (firing && hit) lock = hit.item;
   }
   if (!firing) lock = null;
   const inRange = !!hit;
   mineTarget = hit ? hit.item : null;
+  let got = null; // [world]
   sfx.laser(firing);
   if (firing) {
     const end = ph ? ph.point : inRange ? hit.point : ray.ray.at(laserRange(), _b);
@@ -460,7 +414,8 @@ function updateMining(dt, t) {
     laser.visible = true; laser.position.copy(origin);
     laser.quaternion.setFromUnitVectors(UP, dir.normalize());
     laser.scale.set(1 + Math.sin(t * 60) * 0.25, len, 1 + Math.sin(t * 60) * 0.25);
-    fx.beam(origin, end, ph ? '#ff8a4a' : inRange ? ORES[hit.item.type].color : null); // [gfx]
+    if (!ph && inRange && used() < cap()) got = world.extract(hit.item, laserDps() * dt, dt, field); // [world] mining and gas siphoning
+    fx.beam(origin, end, ph ? '#ff8a4a' : inRange ? world.beamColor(hit.item, got?.siphon) : null); // [gfx] [world]
     if (ph) {
       _c.setRGB(3, 1.2, 0.5);
       for (let i = 0; i < 3; i++) particles.emit(ph.point, _a.randomDirection().multiplyScalar(50).add(ph.pirate.vel), _c, 1.6, 0.35, 3);
@@ -475,19 +430,18 @@ function updateMining(dt, t) {
       if (used() >= cap()) {
         if (t - fullWarn > 3) { toast('Cargo hold full: sell at a station or build with it', 'warn'); fullWarn = t; }
       } else {
-        const n = Math.min(field.mine(it, laserDps() * dt), cap() - used());
-        net.mined(it); // [net]
-        _c.set(ORES[it.type].color);
+        const n = Math.min(got.n, cap() - used()), type = got.type; // [world]
+        _c.set(ORES[type].color);
         for (let i = 0; i < 3; i++) particles.emit(hit.point, _a.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(60).addScaledVector(hit.face ? hit.face.normal : UP, 20), _c2.copy(_c).multiplyScalar(3), 1.4, 0.4, 3);
         if (n > 0) {
-          S.cargo[it.type] += n;
+          S.cargo[type] += n;
           for (let i = 0; i < n * 3; i++) {
             const v = _a.subVectors(ship.pos, hit.point).multiplyScalar(1.4).add(_rd.randomDirection().multiplyScalar(15));
             particles.emit(hit.point, v, _c2.copy(_c).multiplyScalar(2.5), 2.2, 0.7, 0);
           }
-          sfx.blip(700 + ORE_IDS.indexOf(it.type) * 90, 0.07, 'sine', 0.06);
-          refreshCargo(it.type);
-          if (it.dead) toast(`Asteroid cleared: ${ORES[it.type].name}`);
+          sfx.blip(700 + ORE_IDS.indexOf(type) * 90, 0.07, 'sine', 0.06);
+          refreshCargo(type);
+          if (it.dead) toast(it.world ? `${it.label} exhausted` : `Asteroid cleared: ${ORES[it.type].name}`);
         }
       }
     }
@@ -497,8 +451,9 @@ function updateMining(dt, t) {
     const rs = ph.pirate.rt ? shields.state(ph.pirate.rt) : null; // [shields]
     hud.target({ name: 'Raider', kind: 'raider', hostile: true, hull: ph.pirate.hp / ph.pirate.maxHp, shield: rs ? rs.frac : 0, distance: ph.pirate.pos.distanceTo(ship.pos), pos: ph.pirate.pos, radius: 6 }); // [ui] [shields]
   } else if (mineTarget && mode === 'flight') {
-    hud.target({ name: `${ORES[mineTarget.type].name} asteroid`, kind: 'rock', color: ORES[mineTarget.type].color, hull: mineTarget.hp / mineTarget.maxHp,
-      distance: hit.point.distanceTo(ship.pos), sub: `${mineTarget.units - mineTarget.taken} units left`, pos: mineTarget.pos, radius: mineTarget.r });
+    const ti = world.targetInfo(mineTarget); // [world]
+    hud.target({ name: ti.name, kind: 'rock', color: ti.color, hull: mineTarget.hp / mineTarget.maxHp,
+      distance: hit.point.distanceTo(ship.pos), sub: ti.info, pos: mineTarget.pos, radius: mineTarget.r }); // [ui]
   } else hud.target(null);
 }
 
@@ -579,7 +534,7 @@ function updateFlight(dt, t) {
   const vmax = maxSpeed() * (boost ? 2.4 : 1);
   if (ship.vel.length() > vmax) ship.vel.setLength(THREE.MathUtils.lerp(ship.vel.length(), vmax, 1 - Math.exp(-3 * dt)));
   ship.pos.addScaledVector(ship.vel, dt);
-  if (field.collide(ship.pos, shipBase.collideR, ship.vel) && t - (ship.lastHit || 0) > 0.4) { ship.lastHit = t; sfx.thud(); }
+  if ((field.collide(ship.pos, shipBase.collideR, ship.vel) | world.collide(ship.pos, shipBase.collideR, ship.vel)) && t - (ship.lastHit || 0) > 0.4) { ship.lastHit = t; sfx.thud(); } // [world] planetesimals, wrecks
   for (const p of planets) {
     const d = ship.pos.distanceTo(p.position), min = p.r * 1.03 + 10;
     if (d < min) { _a.subVectors(ship.pos, p.position).normalize(); ship.pos.copy(p.position).addScaledVector(_a, min); const vn = ship.vel.dot(_a); if (vn < 0) ship.vel.addScaledVector(_a, -vn * 1.5); }
@@ -629,12 +584,31 @@ function updateCamera(dt) {
   player.group.visible = !cockpit && !wrecked;
 }
 
+// ---------- universe ---------- [world]
+const world = createWorld({ scene, camera, ship, sfx, particles, stations, pirates, toast, save: () => save(),
+  getS: () => S, cap, used, refreshCargo: f => refreshCargo(f),
+  upgrades: { list: UPGRADES, cost: upCost, max: MAX_UP, buy: buyUpgrade },
+  // radiation: drains shields, then hull when hullOnly or the shield is empty
+  drain(a, hullOnly) {
+    if (mode === 'docked' || mode === 'menu' || wrecked) return;
+    ship.lastDmg = t;
+    if (!hullOnly) { // [shields] radiation goes through the shield system first
+      const st = shields.state(playerRt), take = st.broken ? 0 : Math.min(st.value, a);
+      shields.drain(playerRt, take, 0.6); a -= take;
+    }
+    if (a > 0) { S.hull = Math.max(0, S.hull - a * 0.4); refreshVitals(); if (S.hull <= 0) destroyShip(); }
+  },
+  get mode() { return mode; }, get wrecked() { return wrecked; }, get yardActive() { return yard.active; },
+  get net() { return net; }, get field() { return field; },
+  radarExtra: () => markers.filter(m => m.home).map(m => ({ pos: m.pos, kind: 'home', hostile: false, name: m.name })) });
+
 // ---------- save / load ----------
 // [net] multiplayer hooks. In a friend's room the world is the host's; loadWorld swaps it in and out.
 const net = createNet({ scene, camera, particles, ship, player, laser, build, depleted, keys, mouse, toast,
   get field() { return field; }, get mode() { return mode; }, get wrecked() { return wrecked; },
   loadWorld: w => applySave({ ...snapshot(), blocks: w.blocks, depleted: w.depleted }),
-  getAppearance: shipAppearance }); // [net] the local blueprint, so friends see your design
+  getAppearance: shipAppearance, // [net] the local blueprint, so friends see your design
+  get world() { return world; } }); // [world] shared salvage, veins, shards and gas pockets
 function snapshot() {
   const w = net.soloWorld; // [net] a guest's save keeps their own solo world, never the host's
   return { ...S, blocks: w ? w.blocks : build.serialize(), depleted: w ? w.depleted : [...depleted], ship: { p: ship.pos.toArray(), q: ship.quat.toArray() } };
@@ -645,6 +619,7 @@ function applySave(d) {
   S.cargo = { ...fresh().cargo, ...(d.cargo || {}) };
   S.up = { ...fresh().up, ...(d.up || {}) };
   S.contracts = d.contracts || {};
+  world.attach(S); // [world] migrates S.world, binds unlocks, restores shared-world visuals
   depleted.clear(); (d.depleted || []).forEach(x => depleted.add(x));
   build.load(d.blocks && d.blocks.length ? d.blocks : starterOutpost(...OUTPOST_CELL));
   if (d.ship) { ship.pos.fromArray(d.ship.p); ship.quat.fromArray(d.ship.q); }
@@ -655,7 +630,7 @@ function applySave(d) {
   pirates.clear();
   if (field) field.dispose(); // [perf] the field owns shared per-type meshes
   field = new AsteroidField(scene, depleted, [
-    ...stations.map(s => ({ pos: s.position, r: 520 })), { pos: OUTPOST, r: 260 }, { pos: START, r: 160 }]);
+    ...stations.map(s => ({ pos: s.position, r: 520 })), { pos: OUTPOST, r: 260 }, { pos: START, r: 160 }, ...world.clearZones()]); // [world]
   field.update(ship.pos);
   refreshCargo(); refreshVitals();
 }
@@ -702,7 +677,7 @@ graphicsSetting($('help').querySelector('.card'));
 const _t1 = new THREE.Vector3(), _t2 = new THREE.Vector3();
 const curveTangent = (c, t, out) => out.subVectors(c.getPoint(Math.min(1, t + 0.0001), _t2), c.getPoint(Math.max(0, t - 0.0001), _t1)).normalize(); // [perf] same as Curve.getTangent, no alloc
 const clock = new THREE.Clock();
-let lastSpeed = ''; const radarList = []; // [ui]
+let lastSpeed = '';
 let t = 0;
 function frame() {
   requestAnimationFrame(frame);
@@ -719,7 +694,7 @@ function frame() {
     pirates.update(dt, t, { ship, safe, danger: danger(ship.pos), field, canSpawn: mode === 'flight' || mode === 'build', canBeHit: !wrecked && mode !== 'docked',
       onHit: takeDamage, hitR: shipBase.hitR, // [shipyard]
       onWing: n => { toast(n > 1 ? `${n} raiders inbound!` : 'Raider inbound!', 'warn'); sfx.blip(330, 0.35, 'square', 0.1); },
-      onLoot: l => { S.credits += l.credits; S.cargo[l.ore] += l.amount; toast(`Cargo pod: +${l.credits} credits, +${l.amount} ${ORES[l.ore].name}`, 'gold'); sfx.blip(780, 0.25, 'triangle', 0.2); refreshCargo(l.ore); } });
+      onLoot: l => world.raiderLoot(l) }); // [world] loot tables in world/loot.js
     // [shields] power, shields (regen runs on the shields channel), force fields and the cosmic event
     power.update(dt, playerRt, { throttle: wrecked || mode === 'docked' ? 0 : Math.max(0, ship.throttle - 0.15) });
     shields.update(dt);
@@ -737,6 +712,7 @@ function frame() {
   updateCamera(dt);
   camera.updateMatrixWorld();
   sfx.listener(camera); // [ui] positional audio
+  world.update(dt, t); // [world]
   if (mode === 'flight' && !wrecked) updateMining(dt, t); else { laser.visible = false; sfx.laser(false); hud.target(null); } // [ui]
   if (mode === 'build') updateBuild();
   build.rebuild();
@@ -757,11 +733,7 @@ function frame() {
     setText($('speed'), String(Math.round(ship.vel.length()))); // [perf] HUD writes only on change
     setStyle($('cursor'), 'transform', `translate3d(${mouse.x}px,${mouse.y}px,0)`);
     updateMarkers();
-    // [ui] default scanner feed (stations, outpost, raiders): drop these lines once another system calls hud.radar
-    radarList.length = 0;
-    for (const m of markers) radarList.push({ pos: m.pos, kind: m.home ? 'home' : 'station', name: m.name });
-    for (const p of pirates.list) radarList.push({ pos: p.pos, kind: 'raider', hostile: true });
-    hud.radar(radarList, ship.pos, ship.quat);
+    // [world] the scanner feed (hud.radar) comes from world/index.js, plus radarExtra (createWorld) for the outpost
     sfx.music(pirates.list.length ? Math.min(1, 0.45 + pirates.list.length * 0.15) : 0);
     hud.frame(dt);
     const { st, d } = nearestStation();
@@ -778,7 +750,7 @@ function frame() {
 }
 frame();
 window.__game = { yard, player, get shipStats() { return fin(); }, pirates, get field() { return field; }, camera, ship, get state() { return S; }, stations, get mode() { return mode; }, mouse, keys };
-Object.assign(window.__game, { renderer, scene, post: composer, fx, net }); // [gfx] [net]
+Object.assign(window.__game, { renderer, scene, post: composer, fx, net, world }); // [gfx] [net] [world]
 // [mobile] touch controls hook into the same keys/mouse input and a few game actions
 initTouch({ keys, mouse, camera, ship, pirates, sfx, save, placeBlock, removeBlock, nearestStation, laserRange, field: () => field, mode: () => mode, placeDist: () => placeDist });
 Object.assign(window.__game, { sfx, hud, ui }); // [ui]

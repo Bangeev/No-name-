@@ -1,0 +1,79 @@
+/* Universe layer: cargo list, POI markers, salvage prompt, radiation, station overlay tabs. */
+:root{--rad:0}
+/* cargo HUD */
+#ores.cargo-list{max-height:min(38vh,320px);overflow-y:auto;gap:1px;scrollbar-width:thin;pointer-events:auto}
+#ores.cargo-list li{font-size:13px;gap:7px;line-height:1.35}
+#ores.cargo-list li .sw{width:8px;height:8px;border-radius:50%;flex:none}
+#ores.cargo-list li.zero{opacity:.38}
+#ores.cargo-list .cg-head{font:600 10px "Chakra Petch",sans-serif;letter-spacing:.12em;text-transform:uppercase;color:var(--dim);margin-top:6px}
+#ores.cargo-list .cg-head:first-child{margin-top:2px}
+#ores.cargo-list .cg-empty{color:var(--dim);font-size:12px}
+#ores.cargo-list .cg-more{font-size:11px;color:var(--accent);cursor:pointer;margin-top:4px;opacity:.75}
+#ores.cargo-list .cg-more:hover{opacity:1}
+/* markers */
+.marker.wmk{left:0;top:0;transform:none;will-change:transform}
+.marker.wmk .dot{border-color:var(--mc,#c9d6ea)}
+.marker.wmk.off .dot{background:var(--mc,#c9d6ea)}
+.marker.wmk b{font-weight:600;color:var(--mc,#eaf2ff)}
+.marker.wreck{--mc:#ffb347}.marker.planetesimal{--mc:#d9c4a0}.marker.anomaly{--mc:#c49bff}.marker.nova{--mc:#ffcf8a}
+.marker.signal{--mc:#7fd8ff}.marker.signal .dot{border-style:dashed;animation:wsig 1.2s infinite alternate}
+.marker.survey{--mc:#5fff9f}
+.marker.wmk.mini b{display:none}.marker.wmk.mini{opacity:.7}.marker.wmk.mini span{font-size:10px}
+.marker.deposit .dot{width:8px;height:8px;border-width:2px;border-radius:50%;transform:none}
+.marker.deposit b{font-size:11px}.marker.deposit span{font-size:10px}
+@keyframes wsig{to{opacity:.35}}
+/* salvage prompt */
+#wPrompt{position:fixed;left:50%;bottom:170px;transform:translateX(-50%);background:var(--panel);border:1px solid #ffb347;padding:8px 16px 10px;border-radius:12px;font-weight:600;pointer-events:none;text-align:center;min-width:260px}
+#wPrompt .bar{margin-top:6px}#wPrompt .bar i{background:#ffb347;transition:none}
+/* radiation */
+#wRad{position:fixed;left:50%;top:64px;transform:translateX(-50%);color:#d8b8ff;font:600 13px "Chakra Petch",sans-serif;letter-spacing:.06em;text-transform:uppercase;padding:4px 12px;border-radius:999px;border:1px solid rgba(196,155,255,.6);background:rgba(40,10,70,.55);animation:pulse .5s infinite alternate;pointer-events:none}
+#wRadFx{position:fixed;inset:0;pointer-events:none;opacity:var(--rad);background:radial-gradient(ellipse at center,transparent 40%,rgba(150,70,255,.42));transition:opacity .4s}
+/* touch buttons */
+#wTouch{position:fixed;right:14px;bottom:50%;display:flex;flex-direction:column;gap:8px;z-index:5}
+#wTouch button{min-width:84px;background:rgba(10,14,28,.7);backdrop-filter:blur(6px)}
+#wSalvage{border-color:#ffb347!important;color:#ffd9a8}
+/* station overlay */
+.st-card{display:flex;flex-direction:column;max-width:1080px;height:min(760px,calc(100vh - 32px));padding:20px 22px}
+.st-head{display:flex;gap:16px;align-items:flex-start;justify-content:space-between}
+.st-head p{margin:0 0 10px}
+.st-wallet{flex:none;text-align:right;white-space:nowrap}.st-wallet b{display:block;font:700 22px "Chakra Petch",sans-serif;color:var(--gold)}.st-wallet small{color:var(--dim)}
+.st-tabs{display:flex;gap:4px;overflow-x:auto;border-bottom:1px solid var(--line);margin:4px 0 12px;scrollbar-width:none;flex:none}
+.st-tabs::-webkit-scrollbar{display:none}
+.st-tabs button{flex:none;border:0;border-radius:8px 8px 0 0;background:none;color:var(--dim);padding:8px 14px;min-height:40px;position:relative;white-space:nowrap}
+.st-tabs button.on{color:var(--ink);background:rgba(127,216,255,.1);box-shadow:inset 0 -2px 0 var(--accent)}
+.st-tabs button[data-badge]:not([data-badge=""])::after{content:attr(data-badge);position:absolute;top:3px;right:3px;background:var(--gold);color:#201400;font-size:10px;line-height:15px;min-width:15px;border-radius:8px;padding:0 3px}
+.st-body{flex:1;overflow-y:auto;min-height:0;padding-right:4px}
+.st-foot{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;flex:none}
+.st-cols{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:16px}
+.st-cols section{background:rgba(255,255,255,.03);border:1px solid var(--line);border-radius:12px;padding:14px}
+.st-cols h3{margin-top:4px}.st-cols h3+p.small{margin-top:-4px}
+.mkt td{padding:3px 2px}.mkt .sw{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;vertical-align:baseline}
+.mkt tr.th td{color:var(--dim);font-size:12px}
+.mkt tr.grp td{font:600 10px "Chakra Petch",sans-serif;letter-spacing:.12em;text-transform:uppercase;color:var(--dim);padding-top:10px;border-bottom:0;text-align:left}
+.mkt tr.none td:first-child,.mkt tr.none td:nth-child(3){opacity:.55}
+.mkt td.acts{text-align:right;white-space:nowrap}.mkt td.acts button{margin-left:3px;min-width:38px}
+.tag{font-style:normal;font-size:10px;padding:1px 5px;border-radius:5px;background:rgba(127,216,255,.15);color:var(--accent);vertical-align:middle}
+.tag.core{background:rgba(95,216,255,.18);color:#9fe8ff}
+.gold{color:var(--gold)}
+.news{list-style:none;margin:0 0 12px;padding:0;font-size:13px;color:#c9d6ea}.news li{padding:5px 0;border-bottom:1px solid var(--line)}
+.rcp{border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:8px}
+.rcp b{display:block}.rcp small{display:block;color:var(--dim);margin:2px 0}.rcp .sw{display:inline-block;width:8px;height:8px;border-radius:50%;margin:0 4px 0 2px}
+.rcp .row{margin-top:6px;gap:6px}.rcp button{min-height:36px;padding:6px 12px;font-size:14px}
+.rcp.off{opacity:.5}
+.jobs{list-style:none;padding:0;margin:0 0 10px}.jobs li{display:grid;grid-template-columns:1fr auto;gap:2px 10px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}
+.jobs li .bar{grid-column:1/-1;margin:2px 0 0}.jobs small{color:var(--dim)}
+.ct{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:8px}
+.ct>div:first-child{flex:1}.ct b{display:block}.ct small{display:block;color:var(--dim);margin-top:2px}.ct .bar{margin-top:6px}
+.ct .sw{display:inline-block;width:8px;height:8px;border-radius:50%;margin:0 3px}
+.ct .col{display:flex;flex-direction:column;gap:6px}.ct button{min-height:36px;padding:6px 12px;font-size:14px}
+.cores{list-style:none;padding:0;margin:0}.cores li{padding:6px 0;border-bottom:1px solid var(--line);opacity:.55}.cores li.own{opacity:1}.cores li.own b{color:#9fe8ff}
+.cores small{display:block;color:var(--dim)}
+@media(max-width:800px){
+  .st-card{height:calc(100vh - 16px);padding:14px 12px;border-radius:12px}
+  #station.overlay{padding:8px}
+  .st-cols{grid-template-columns:1fr}
+  .st-head h2{font-size:22px}.st-head p{font-size:13px;margin-bottom:6px}.st-head{gap:10px}.st-wallet b{font-size:18px}
+  .st-tabs button{padding:8px 11px;font-size:15px}
+  .mkt td.acts button{min-width:34px;padding:2px 6px}
+  #wPrompt{bottom:130px;min-width:0;width:calc(100vw - 40px)}
+}

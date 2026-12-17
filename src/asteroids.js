@@ -2,19 +2,49 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { mulberry32, hash3, fbm3 } from './noise.js';
 import { quality } from './quality.js'; // [gfx]
+import { MATERIALS, MATERIAL_IDS } from './parts/api.js'; // [world]
 
-export const ORES = {
-  iron: { name: 'Iron', value: 4, color: '#b8ada1' },
-  copper: { name: 'Copper', value: 7, color: '#ef8a4c' },
-  ice: { name: 'Ice', value: 5, color: '#9fdcff' },
-  titanium: { name: 'Titanium', value: 12, color: '#9db4d6' },
-  crystal: { name: 'Crystal', value: 28, color: '#ff5fe0' },
-};
-export const ORE_IDS = Object.keys(ORES);
+// [world] One source of truth: every cargo material lives in MATERIALS (parts/api.js). ORES and ORE_IDS
+// are the same objects, so cargo, markets and costs cover all of them (ores, gas, exotic, components).
+// ROCK_TYPES are the materials that asteroids are made of.
+export const ORES = MATERIALS;
+export const ORE_IDS = MATERIAL_IDS;
+export const ROCK_TYPES = ['iron', 'copper', 'ice', 'titanium', 'crystal', 'iridium'];
 const SIZE = 1100;
 const HP_PER_UNIT = 8;
 const ICE_WORLD = new THREE.Vector3(-6000, -800, 3200);
 const STARTER_FIELD = new THREE.Vector3(650, -40, -650);
+const HAVEN = new THREE.Vector3(0, 0, -450);
+// [world] Kessa's ring plane (same pose as planets.js builds it): an icy, gas-rich debris band.
+const KESSA = new THREE.Vector3(7000, -1800, -9000), KESSA_R = 2600;
+const KESSA_N = new THREE.Vector3(0, 0, 1).applyQuaternion(new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2 + 0.35, 0.2, 0)));
+const _rv = new THREE.Vector3();
+// Kessa ring membership 0..1 for a point (1 = in the ring plane, between the ring's radii).
+export function kessaRing(p, width = 220) {
+  _rv.subVectors(p, KESSA);
+  const h = _rv.dot(KESSA_N), r = Math.sqrt(Math.max(0, _rv.lengthSq() - h * h));
+  const inR = KESSA_R * 1.35, outR = KESSA_R * 2.3;
+  if (r < inR - 300 || r > outR + 300) return 0;
+  return Math.exp(-((h / width) ** 2)) * Math.min(1, (r - inR + 300) / 600, (outR + 300 - r) / 600);
+}
+// Pulls a point toward Kessa's ring plane so ring chunks read as a thin band, not cubes.
+function flattenRing(pos) {
+  if (kessaRing(pos, 900) < 0.05) return;
+  _rv.subVectors(pos, KESSA);
+  pos.addScaledVector(KESSA_N, -_rv.dot(KESSA_N) * 0.85);
+}
+// Gas pockets: a deterministic fraction of ice rocks hold helium-3, siphoned slowly with the beam.
+// Derived from the rock id with its own hash, so rock positions and ids never change.
+export function gasPocket(it) {
+  if (it.type !== 'ice') return 0;
+  let h = 2166136261;
+  for (let i = 0; i < it.id.length; i++) h = Math.imul(h ^ it.id.charCodeAt(i), 16777619);
+  const r = ((h >>> 0) % 10000) / 10000;
+  const ring = kessaRing(it.pos);
+  const chance = ring > 0.2 ? 0.85 : 0.22;
+  if (r >= chance) return 0;
+  return Math.max(2, Math.round(it.units * (ring > 0.2 ? 0.7 : 0.35)));
+}
 
 function rockGeo(seed, rough = 0.4) {
   const g = new THREE.IcosahedronGeometry(1, 1);
@@ -46,7 +76,7 @@ function crystalGeo() {
 
 const GEO = {
   iron: rockGeo(1), copper: rockGeo(2, 0.5), ice: rockGeo(3, 0.25),
-  titanium: rockGeo(4, 0.55), crystal: crystalGeo(),
+  titanium: rockGeo(4, 0.55), crystal: crystalGeo(), iridium: rockGeo(5, 0.62), // [world] iridium
 };
 const MAT = {
   iron: new THREE.MeshStandardMaterial({ color: '#7d7268', roughness: 0.95, metalness: 0.1, flatShading: true }),
@@ -54,6 +84,8 @@ const MAT = {
   ice: new THREE.MeshStandardMaterial({ color: '#cdeeff', roughness: 0.15, metalness: 0.0, flatShading: true, emissive: '#2c7fb0', emissiveIntensity: 0.45 }),
   titanium: new THREE.MeshStandardMaterial({ color: '#56677d', roughness: 0.3, metalness: 0.9, flatShading: true }),
   crystal: new THREE.MeshStandardMaterial({ color: '#ff7ae6', roughness: 0.2, metalness: 0.2, flatShading: true, emissive: '#d42cc8', emissiveIntensity: 2.4 }),
+  // [world] dense, pale-gold metal rock from the deep belt
+  iridium: new THREE.MeshStandardMaterial({ color: '#8f8a78', roughness: 0.35, metalness: 0.95, flatShading: true, emissive: '#3a3218', emissiveIntensity: 0.5 }),
 };
 
 // [gfx] Procedural surface detail for the rocks (medium and up): 3D noise in object space gives mottling,
@@ -65,6 +97,7 @@ const ROCK_LOOK = { // emi scales the material's own emissive; glow is the vein 
   ice: { vein: '#8fe8ff', glow: 1.1, width: 0.045, mot: 0.22, freq: 1.8, emi: 0.8 },
   titanium: { vein: '#d6ecff', glow: 0.5, width: 0.035, mot: 0.35, freq: 3.0, emi: 1 },
   crystal: { vein: '#ffb0f6', glow: 1.6, width: 0.05, mot: 0.3, freq: 2.0, emi: 0.32 },
+  iridium: { vein: '#fff1b8', glow: 1.3, width: 0.06, mot: 0.38, freq: 2.8, emi: 1 }, // [world]
 };
 const ROCK_NOISE = `
 varying vec3 vRockP;
@@ -157,12 +190,15 @@ export class AsteroidField {
     const belt = Math.exp(-(((r - 2600) / 1000) ** 2)) * Math.exp(-((c.y / 700) ** 2));
     const n = fbm3(c.x / 3000, c.y / 3000, c.z / 3000, 3, 17);
     const near = Math.exp(-((c.distanceTo(STARTER_FIELD) / 900) ** 2));
-    return Math.min(1, 0.06 + belt * 0.85 + Math.max(0, n - 0.5) * 1.6 + near * 0.7);
+    return Math.min(1, 0.06 + belt * 0.85 + Math.max(0, n - 0.5) * 1.6 + near * 0.7 + kessaRing(c, 800) * 0.9); // [world] Kessa's rings
   }
+  // [world] Type weights. Iridium only appears in the deep belt, 3.5 km and more from Haven Ring;
+  // Kessa's rings are mostly gas-bearing ice. Exactly one rng() call, so rock ids stay stable.
   pickType(rng, c) {
     const far = Math.min(1, c.length() / 5000);
-    const iceBias = Math.exp(-c.distanceTo(ICE_WORLD) / 2500) * 60;
-    const w = { iron: 40, copper: 24, ice: 14 + iceBias, titanium: 8 + far * 10, crystal: 3 + far * 6 };
+    const iceBias = Math.exp(-c.distanceTo(ICE_WORLD) / 2500) * 60 + kessaRing(c) * 400;
+    const deep = Math.max(0, Math.min(1, (c.distanceTo(HAVEN) - 3500) / 3000));
+    const w = { iron: 40, copper: 24, ice: 14 + iceBias, titanium: 8 + far * 10, crystal: 3 + far * 6, iridium: deep * deep * 9 };
     let t = rng() * Object.values(w).reduce((a, b) => a + b, 0);
     for (const k in w) { t -= w[k]; if (t <= 0) return k; }
     return 'iron';
@@ -176,6 +212,7 @@ export class AsteroidField {
     const byType = {};
     for (let i = 0; i < count; i++) {
       const pos = new THREE.Vector3((rng() - 0.5) * SIZE, (rng() - 0.5) * SIZE, (rng() - 0.5) * SIZE).add(center);
+      flattenRing(pos); // [world]
       const type = this.pickType(rng, pos);
       let s = 5 + Math.pow(rng(), 2.6) * 55;
       if (rng() < 0.02) s = 90 + rng() * 60;
@@ -185,7 +222,7 @@ export class AsteroidField {
       const id = `${key}:${i}`;
       if (this.depleted.has(id)) continue;
       if (this.clear.some(z => pos.distanceTo(z.pos) < z.r + s)) continue;
-      const units = Math.max(2, Math.round(s * (type === 'crystal' ? 0.22 : 0.35)));
+      const units = Math.max(2, Math.round(s * (type === 'crystal' || type === 'iridium' ? 0.22 : 0.35)));
       const it = { id, type, pos, s, stretch, quat, shade, units, taken: 0, maxHp: units * HP_PER_UNIT, dead: false,
         r: s * 1.15 * Math.max(stretch.x, stretch.y, stretch.z) };
       it.hp = it.maxHp;
