@@ -23,7 +23,10 @@
     <div class="speed"><span id="speed">0</span><small> m/s</small></div>
     <div class="sub" id="modeText">Flight</div>
     <div class="sub" id="upText"></div>
+    <div class="vit"><span>Shield</span><div class="bar"><i id="shieldBar"></i></div></div>
+    <div class="vit"><span>Hull</span><div class="bar"><i id="hullBar"></i></div></div>
   </section>
+  <div id="dmg"></div>
   <div id="reticle"></div>
   <div id="cursor"></div>
   <div id="target" hidden><b id="tName"></b><div class="bar"><i id="tBar"></i></div><span id="tInfo"></span></div>
@@ -33,11 +36,12 @@
   <div id="hotbar" hidden></div>
   <div id="hint">H controls · B build · F dock · M mute</div>
 </div>
+<div id="wreck" hidden><div><h2>Ship destroyed</h2><p>Your cargo is lost. Haven Ring is rebuilding your ship.</p></div></div>
 
 <div id="start" class="overlay">
   <div class="card">
     <h1>Starforge</h1>
-    <p class="lead">An open sector of space is yours. Mine asteroids for iron, copper, ice, titanium and crystal. Sell at four stations, upgrade your ship and build your own outpost, block by block.</p>
+    <p class="lead">An open sector of space is yours. Mine asteroids for iron, copper, ice, titanium and crystal. Sell at four stations, upgrade your ship and build your own outpost, block by block. Stay near the stations, because raiders hunt the deep belt.</p>
     <button id="launch" class="primary">Launch</button>
     <div id="keys1" class="keys"></div>
     <p class="small">Best with a mouse and keyboard. Progress saves in this browser.</p>

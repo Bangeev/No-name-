@@ -12,6 +12,7 @@ import { createPlayerShip, createDrone } from './ship.js';
 import { Particles, Dust } from './particles.js';
 import { BuildSystem, BLOCKS, CELL, starterOutpost } from './build.js';
 import { Sfx } from './audio.js';
+import { Pirates } from './pirates.js';
 
 {
 const $ = id => document.getElementById(id);
@@ -23,7 +24,10 @@ const UPGRADES = {
   laser: { name: 'Mining laser', desc: 'Cuts faster, reaches further', base: 300 },
   cargo: { name: 'Cargo hold', desc: '+40 cargo space', base: 250 },
   engine: { name: 'Engines', desc: 'Higher top speed and thrust', base: 280 },
+  shield: { name: 'Shields', desc: '+25 shield, faster recharge', base: 320 },
 };
+const HULL_MAX = 100;
+const SAFE_R = 1000; // stations keep raiders away inside this radius
 const MAX_UP = 5;
 const upCost = (k, lvl) => Math.round(UPGRADES[k].base * Math.pow(lvl + 1, 1.6) / 10) * 10;
 
@@ -53,7 +57,7 @@ composer.addPass(bloom);
 composer.addPass(new OutputPass());
 
 // ---------- game state ----------
-const fresh = () => ({ v: 1, credits: 150, cargo: Object.fromEntries(ORE_IDS.map(k => [k, 0])), up: { laser: 0, cargo: 0, engine: 0 },
+const fresh = () => ({ v: 1, credits: 150, cargo: Object.fromEntries(ORE_IDS.map(k => [k, 0])), up: { laser: 0, cargo: 0, engine: 0, shield: 0 }, hull: HULL_MAX, kills: 0,
   blocks: starterOutpost(...OUTPOST_CELL), depleted: [], contracts: {}, ship: null });
 let S;
 const depleted = new Set();
@@ -62,10 +66,11 @@ let field;
 const particles = new Particles(scene, 6000);
 const dust = new Dust(scene);
 const sfx = new Sfx();
+const pirates = new Pirates(scene, particles, sfx);
 
 const player = createPlayerShip();
 scene.add(player.group);
-const ship = { pos: player.group.position, quat: player.group.quaternion, vel: new THREE.Vector3(), ang: new THREE.Vector3(), throttle: 0 };
+const ship = { pos: player.group.position, quat: player.group.quaternion, vel: new THREE.Vector3(), ang: new THREE.Vector3(), throttle: 0, shield: 40, lastDmg: -99, shake: 0 };
 
 const drones = [];
 for (let i = 0; i < 12; i++) {
@@ -88,11 +93,15 @@ const used = () => ORE_IDS.reduce((a, k) => a + S.cargo[k], 0);
 const laserDps = () => 22 * (1 + 0.55 * S.up.laser);
 const laserRange = () => 360 + 60 * S.up.laser;
 const maxSpeed = () => 95 + 28 * S.up.engine;
+const shieldMax = () => 40 + 25 * S.up.shield;
+const havenPos = () => stations[0].position;
+const inSafeZone = p => stations.some(s => s.position.distanceTo(p) < SAFE_R) || p.distanceTo(OUTPOST) < 400;
+const danger = p => THREE.MathUtils.clamp((p.distanceTo(havenPos()) - SAFE_R) / 3500, 0, 1);
 
 // ---------- UI ----------
 const KEYS = [
   ['Mouse', 'Steer toward the cursor'], ['W / S', 'Thrust forward / reverse'], ['A / D', 'Strafe'], ['Space / C', 'Rise / sink'],
-  ['Q / E', 'Roll'], ['Shift', 'Boost'], ['Arrows', 'Turn without the mouse'], ['Left click', 'Mining laser'],
+  ['Q / E', 'Roll'], ['Shift', 'Boost'], ['Arrows', 'Turn without the mouse'], ['Left click', 'Mining laser (also burns raiders)'],
   ['B', 'Build mode: 1–6 pick block, click place, right click remove, wheel sets distance'], ['F', 'Dock near a station'],
   ['V', 'Chase or cockpit camera'], ['H', 'Controls'], ['M', 'Mute'],
 ];
@@ -111,7 +120,7 @@ function refreshCargo(flash) {
     li.querySelector('b').textContent = S.cargo[k];
     if (flash === k) { li.classList.add('flash'); clearTimeout(li._t); li._t = setTimeout(() => li.classList.remove('flash'), 300); }
   }
-  $('upText').textContent = `Laser ${S.up.laser + 1} · Hold ${S.up.cargo + 1} · Engine ${S.up.engine + 1}`;
+  $('upText').textContent = `Laser ${S.up.laser + 1} · Hold ${S.up.cargo + 1} · Engine ${S.up.engine + 1} · Shield ${S.up.shield + 1}`;
   refreshHotbar();
 }
 function toast(msg, kind = '') {
@@ -140,10 +149,19 @@ markers.forEach(m => {
   m.el.querySelector('b').textContent = m.name;
   $('markers').appendChild(m.el);
 });
+const pirateMarkers = Array.from({ length: 4 }, () => {
+  const el = document.createElement('div');
+  el.className = 'marker pirate'; el.hidden = true;
+  el.innerHTML = '<div class="dot"></div><b>Raider</b><span></span>';
+  $('markers').appendChild(el);
+  return { el, pos: null };
+});
 const _v = new THREE.Vector3();
 function updateMarkers() {
+  pirateMarkers.forEach((m, i) => { const p = pirates.list[i]; m.pos = p ? p.pos : null; m.el.hidden = !p; });
   const W = innerWidth, H = innerHeight;
-  for (const m of markers) {
+  for (const m of [...markers, ...pirateMarkers]) {
+    if (!m.pos) continue;
     _v.copy(m.pos).project(camera);
     let x = _v.x, y = _v.y;
     const behind = _v.z > 1;
@@ -200,6 +218,7 @@ function setHelp(v) { helpOpen = v; $('help').hidden = !v; document.body.classLi
 $('closeHelp').onclick = () => setHelp(false);
 $('resetSave').onclick = () => {
   try { localStorage.removeItem(SAVE_KEY); } catch {}
+  pirates.spawnIn = 40;
   applySave(fresh()); setHelp(false); toast('Fresh start: new ship, new outpost', 'gold');
 };
 function setMode(m) {
@@ -227,6 +246,8 @@ function tryDock() {
   if (ship.vel.length() > 70) { toast('Slow down to dock', 'warn'); return; }
   docked = st; ship.vel.set(0, 0, 0);
   setMode('docked'); sfx.thud();
+  if (S.hull < HULL_MAX) toast(`Hull repaired at ${st.name}`, 'gold');
+  S.hull = HULL_MAX; ship.shield = shieldMax(); refreshVitals();
   if (!S.contracts[st.id]) S.contracts[st.id] = makeContract(st);
   $('station').hidden = false;
   renderStation();
@@ -343,8 +364,12 @@ function updateMining(dt, t) {
   const firing = mouse.lmb && mode === 'flight';
   const origin = player.laserOrigin.clone().applyMatrix4(player.group.matrixWorld);
   let hit = null;
+  // Raiders in the crosshair take priority over rocks.
+  const ph = pirates.raycast(ray, ship.pos, laserRange());
+  if (ph) lock = null;
   // Keep the beam locked on the rock it first touched while the button is held.
-  if (firing && lock && !lock.dead && lock.pos.distanceTo(ship.pos) <= laserRange() + lock.r) {
+  if (ph) hit = null;
+  else if (firing && lock && !lock.dead && lock.pos.distanceTo(ship.pos) <= laserRange() + lock.r) {
     const toShip = _a.subVectors(origin, lock.pos).normalize();
     hit = { item: lock, point: lock.pos.clone().addScaledVector(toShip, lock.r * 0.55 * (0.35 + 0.65 * lock.hp / lock.maxHp)), face: { normal: toShip.clone() } };
   } else {
@@ -358,12 +383,19 @@ function updateMining(dt, t) {
   mineTarget = hit ? hit.item : null;
   sfx.laser(firing);
   if (firing) {
-    const end = inRange ? hit.point : ray.ray.at(laserRange(), _b).clone();
+    const end = ph ? ph.point : inRange ? hit.point : ray.ray.at(laserRange(), _b).clone();
     const dir = _a.subVectors(end, origin), len = dir.length();
     laser.visible = true; laser.position.copy(origin);
     laser.quaternion.setFromUnitVectors(UP, dir.normalize());
     laser.scale.set(1 + Math.sin(t * 60) * 0.25, len, 1 + Math.sin(t * 60) * 0.25);
-    if (inRange) {
+    if (ph) {
+      _c.setRGB(3, 1.2, 0.5);
+      for (let i = 0; i < 3; i++) particles.emit(ph.point, _a.randomDirection().multiplyScalar(50).add(ph.pirate.vel), _c, 1.6, 0.35, 3);
+      if (pirates.damage(ph.pirate, laserDps() * 1.15 * dt)) {
+        S.kills++; ship.shake = Math.max(ship.shake, 0.5);
+        toast('Raider destroyed: grab its cargo pod', 'gold');
+      }
+    } else if (inRange) {
       const it = hit.item;
       if (used() >= cap()) {
         if (t - fullWarn > 3) { toast('Cargo hold full: sell at a station or build with it', 'warn'); fullWarn = t; }
@@ -386,7 +418,12 @@ function updateMining(dt, t) {
   } else laser.visible = false;
   // target readout
   const tgt = $('target');
-  if (mineTarget && mode === 'flight') {
+  if (ph && ph.pirate.hp > 0) {
+    tgt.hidden = false;
+    $('tName').textContent = 'Raider'; $('tName').style.color = '#ff6a5a';
+    $('tBar').style.width = (ph.pirate.hp / ph.pirate.maxHp * 100) + '%'; $('tBar').style.background = '#ff4a3a';
+    $('tInfo').textContent = `Hostile · ${Math.round(ph.pirate.pos.distanceTo(ship.pos))} m`;
+  } else if (mineTarget && mode === 'flight') {
     tgt.hidden = false;
     $('tName').textContent = `${ORES[mineTarget.type].name} asteroid`;
     $('tName').style.color = ORES[mineTarget.type].color;
@@ -394,6 +431,49 @@ function updateMining(dt, t) {
     $('tBar').style.background = ORES[mineTarget.type].color;
     $('tInfo').textContent = `${mineTarget.units - mineTarget.taken} units left · ${Math.round(hit.point.distanceTo(ship.pos))} m`;
   } else tgt.hidden = true;
+}
+
+// ---------- combat ----------
+let lastVit = '';
+function refreshVitals() {
+  const sh = ship.shield / shieldMax(), hu = S.hull / HULL_MAX;
+  const k = sh.toFixed(3) + hu.toFixed(3);
+  if (k === lastVit) return; lastVit = k;
+  $('shieldBar').style.width = sh * 100 + '%';
+  $('hullBar').style.width = hu * 100 + '%';
+  $('hullBar').classList.toggle('low', hu < 0.3);
+}
+let dmgT = 0;
+function takeDamage(dmg) {
+  if (mode === 'docked' || mode === 'menu' || wrecked) return;
+  ship.lastDmg = t;
+  const absorbed = Math.min(ship.shield, dmg);
+  ship.shield -= absorbed; dmg -= absorbed;
+  if (dmg > 0) S.hull = Math.max(0, S.hull - dmg);
+  ship.shake = Math.max(ship.shake, dmg > 0 ? 0.6 : 0.25);
+  const d = $('dmg'); d.classList.toggle('shield', dmg <= 0); d.style.opacity = dmg > 0 ? 1 : 0.6; dmgT = 0.25;
+  sfx.hit(dmg <= 0);
+  refreshVitals();
+  if (S.hull <= 0) destroyShip();
+}
+let wrecked = false;
+function destroyShip() {
+  wrecked = true;
+  pirates.explode(ship.pos, ship.vel, 1.8);
+  player.group.visible = false; laser.visible = false;
+  for (const k of ORE_IDS) S.cargo[k] = 0;
+  mouse.lmb = false;
+  $('wreck').hidden = false;
+  setTimeout(() => {
+    $('wreck').hidden = true; wrecked = false;
+    pirates.clear(); pirates.spawnIn = 60;
+    ship.pos.copy(START); ship.quat.setFromEuler(new THREE.Euler(0, 0.15, 0)); ship.vel.set(0, 0, 0);
+    camQ.copy(ship.quat);
+    S.hull = HULL_MAX; ship.shield = shieldMax();
+    refreshCargo(); refreshVitals(); save();
+    toast('Ship rebuilt at Haven Ring. Raiders keep to the deep belt.', 'warn');
+  }, 2800);
+  save();
 }
 
 // ---------- flight ----------
@@ -462,10 +542,15 @@ function updateCamera(dt) {
   camera.position.copy(ship.pos).add(camOff);
   camera.quaternion.copy(camQ);
   if (!cockpit) camera.quaternion.multiply(tilt);
+  if (ship.shake > 0) {
+    ship.shake = Math.max(0, ship.shake - dt * 1.8);
+    const k = ship.shake * ship.shake;
+    camera.position.add(_b.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(k * 3));
+  }
   const targetFov = 65 + Math.min(20, Math.max(0, ship.vel.length() - maxSpeed()) * 0.08);
   camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, 1 - Math.exp(-3 * dt));
   camera.updateProjectionMatrix();
-  player.group.visible = !cockpit;
+  player.group.visible = !cockpit && !wrecked;
 }
 
 // ---------- save / load ----------
@@ -483,11 +568,13 @@ function applySave(d) {
   if (d.ship) { ship.pos.fromArray(d.ship.p); ship.quat.fromArray(d.ship.q); }
   else { ship.pos.copy(START); ship.quat.setFromEuler(new THREE.Euler(0, 0.15, 0)); }
   camQ.copy(ship.quat); ship.vel.set(0, 0, 0);
+  S.hull = THREE.MathUtils.clamp(+S.hull || HULL_MAX, 1, HULL_MAX); ship.shield = shieldMax(); lastVit = '';
+  pirates.clear();
   if (field) field.chunks.forEach(ch => ch.meshes.forEach(m => { scene.remove(m); m.dispose(); }));
   field = new AsteroidField(scene, depleted, [
     ...stations.map(s => ({ pos: s.position, r: 520 })), { pos: OUTPOST, r: 260 }, { pos: START, r: 160 }]);
   field.update(ship.pos);
-  refreshCargo();
+  refreshCargo(); refreshVitals();
 }
 function boot(data) {
   let d = data && data.v ? data : null;
@@ -523,12 +610,24 @@ function frame() {
   if (!S) return;
   const dt = Math.min(clock.getDelta(), 0.05);
   t += dt;
-  if (mode !== 'menu') updateFlight(dt, t);
+  if (mode !== 'menu' && !wrecked) updateFlight(dt, t);
+  if (mode !== 'menu') {
+    const safe = inSafeZone(ship.pos);
+    pirates.update(dt, t, { ship, safe, danger: danger(ship.pos), field, canSpawn: mode === 'flight' || mode === 'build', canBeHit: !wrecked && mode !== 'docked',
+      onHit: takeDamage,
+      onWing: n => { toast(n > 1 ? `${n} raiders inbound!` : 'Raider inbound!', 'warn'); sfx.blip(330, 0.35, 'square', 0.1); },
+      onLoot: l => { S.credits += l.credits; S.cargo[l.ore] += l.amount; toast(`Cargo pod: +${l.credits} credits, +${l.amount} ${ORES[l.ore].name}`, 'gold'); sfx.blip(780, 0.25, 'triangle', 0.2); refreshCargo(l.ore); } });
+    if (t - ship.lastDmg > 3.5 && ship.shield < shieldMax()) ship.shield = Math.min(shieldMax(), ship.shield + (10 + 4 * S.up.shield) * dt);
+    refreshVitals();
+    if (dmgT > 0 && (dmgT -= dt) <= 0) $('dmg').style.opacity = 0;
+    const mt = mode === 'flight' ? `Flight · <span class="${safe ? 'safe' : 'hostile'}">${safe ? 'Safe zone' : 'Hostile space'}</span>` : mode === 'build' ? 'Build mode' : 'Docked';
+    if ($('modeText').innerHTML !== mt) $('modeText').innerHTML = mt;
+  }
   player.group.updateMatrixWorld();
   field.update(ship.pos);
   updateCamera(dt);
   camera.updateMatrixWorld();
-  if (mode === 'flight') updateMining(dt, t); else { laser.visible = false; sfx.laser(false); $('target').hidden = true; }
+  if (mode === 'flight' && !wrecked) updateMining(dt, t); else { laser.visible = false; sfx.laser(false); $('target').hidden = true; }
   if (mode === 'build') updateBuild();
   build.rebuild();
   stations.forEach(s => s.update(t, dt));
@@ -557,5 +656,5 @@ function frame() {
   composer.render();
 }
 frame();
-window.__game = { get field() { return field; }, camera, ship, get state() { return S; }, stations, get mode() { return mode; }, mouse, keys };
+window.__game = { pirates, get field() { return field; }, camera, ship, get state() { return S; }, stations, get mode() { return mode; }, mouse, keys };
 }

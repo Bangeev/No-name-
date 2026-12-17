@@ -44,4 +44,28 @@ export class Sfx {
     o.connect(g); g.connect(this.master); o.start(t); o.stop(t + dur + 0.02);
   }
   thud() { this.blip(90, 0.25, 'triangle', 0.25); }
+  noiseBuf() {
+    if (this._noise) return this._noise;
+    const c = this.ctx, b = c.createBuffer(1, c.sampleRate * 1.2, c.sampleRate), d = b.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    return (this._noise = b);
+  }
+  // Pirate blaster: a falling sawtooth chirp.
+  zap(vol = 1) {
+    if (!this.ctx) return;
+    const c = this.ctx, t = c.currentTime, o = c.createOscillator(), g = c.createGain();
+    o.type = 'sawtooth'; o.frequency.setValueAtTime(1500, t); o.frequency.exponentialRampToValueAtTime(220, t + 0.16);
+    g.gain.setValueAtTime(0.05 * vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+    o.connect(g); g.connect(this.master); o.start(t); o.stop(t + 0.2);
+  }
+  // Filtered noise burst for explosions and hull hits.
+  boom(vol = 0.45, dur = 1.1, from = 1400) {
+    if (!this.ctx) return;
+    const c = this.ctx, t = c.currentTime, s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain();
+    s.buffer = this.noiseBuf();
+    f.type = 'lowpass'; f.frequency.setValueAtTime(from, t); f.frequency.exponentialRampToValueAtTime(50, t + dur);
+    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    s.connect(f); f.connect(g); g.connect(this.master); s.start(t); s.stop(t + dur + 0.05);
+  }
+  hit(shield) { if (shield) this.blip(240, 0.12, 'sine', 0.14); else { this.boom(0.35, 0.3, 900); this.blip(70, 0.2, 'triangle', 0.25); } }
 }
