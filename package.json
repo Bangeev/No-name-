@@ -1,0 +1,22 @@
+{
+  "name": "no-name-playground",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "vite build",
+    "preview": "vite preview --host",
+    "zip": "vite build && node scripts/zip.js",
+    "peer": "peerjs --port 9000 --host 127.0.0.1 --path /"
+  },
+  "dependencies": {
+    "peerjs": "^1.5.5",
+    "three": "^0.170.0"
+  },
+  "devDependencies": {
+    "fflate": "^0.8.4",
+    "peer": "^1.0.2",
+    "vite": "^6.0.0"
+  }
+}

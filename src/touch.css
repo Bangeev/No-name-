@@ -1,0 +1,94 @@
+/* Touch controls. Everything is scoped to body.touch so desktop play is untouched. */
+html,body{overscroll-behavior:none}
+body.touch{--sl:env(safe-area-inset-left,0px);--sr:env(safe-area-inset-right,0px);--st:env(safe-area-inset-top,0px);--sb:env(safe-area-inset-bottom,0px);
+  -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+body.touch canvas#c,body.touch #hud{touch-action:none}
+body.touch .card{touch-action:pan-y;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+#touchui{position:fixed;inset:0;display:none;touch-action:none;font-family:"Chakra Petch",Inter,sans-serif}
+body.touch #touchui{display:block}
+body.touch.menu #touchui{display:none}
+#tz{position:absolute;inset:0}
+
+/* floating sticks: faint ghosts at rest, solid where the thumb lands */
+.stick{position:absolute;width:112px;height:112px;margin:-56px 0 0 -56px;border-radius:50%;pointer-events:none;
+  border:1.5px solid var(--line);background:radial-gradient(circle,rgba(127,216,255,.08),rgba(10,14,28,.35) 70%);opacity:.32;transition:opacity .15s}
+.stick i{position:absolute;left:50%;top:50%;width:46px;height:46px;margin:-23px;border-radius:50%;
+  border:2px solid var(--accent);background:rgba(127,216,255,.16);box-shadow:0 0 14px rgba(127,216,255,.35)}
+.stick.on{opacity:1;transition:none}
+.stick.fire{opacity:.8;transition:none;border-color:rgba(255,93,115,.35)}
+.stick.fire i{border-color:var(--hot);background:rgba(255,93,115,.18);box-shadow:0 0 14px rgba(255,93,115,.4)}
+#stL{left:calc(var(--sl) + 96px);top:calc(100% - var(--sb) - 92px)}
+#stR{left:calc(100% - var(--sr) - 250px);top:calc(100% - var(--sb) - 150px)}
+body.touch.building #stR{top:calc(100% - var(--sb) - 190px)}
+
+/* buttons */
+.tb{position:absolute;display:grid;place-items:center;color:var(--ink);background:var(--panel);border:1px solid var(--line);
+  backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);font-weight:600;font-size:14px;letter-spacing:.3px;touch-action:none;transition:transform .08s,background .08s}
+.tb.on{background:rgba(127,216,255,.28);border-color:var(--accent);transform:scale(.94)}
+.tb svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.tb.round{border-radius:50%}
+.tb.sq{width:48px;height:48px;border-radius:12px}
+.tb.sq b{font-size:24px;line-height:1}
+.tb.pill{position:static;min-width:56px;height:44px;padding:0 14px;border-radius:12px}
+#tFire{width:84px;height:84px;right:calc(var(--sr) + 22px);bottom:calc(var(--sb) + 22px);border:2px solid var(--hot);
+  background:radial-gradient(circle,rgba(255,93,115,.3),rgba(10,14,28,.6) 70%);font-size:16px;box-shadow:0 0 18px rgba(255,93,115,.25)}
+#tFire.on{background:radial-gradient(circle,rgba(255,93,115,.65),rgba(255,93,115,.2) 70%);border-color:#ff8a9a}
+#tBoost{width:60px;height:60px;right:calc(var(--sr) + 120px);bottom:calc(var(--sb) + 16px);font-size:13px}
+#tRollL{right:calc(var(--sr) + 82px);bottom:calc(var(--sb) + 124px)}
+#tRollR{right:calc(var(--sr) + 24px);bottom:calc(var(--sb) + 124px)}
+#tUp{left:calc(var(--sl) + 20px);bottom:calc(var(--sb) + 164px)}
+#tDown{left:calc(var(--sl) + 76px);bottom:calc(var(--sb) + 164px)}
+#tSys{position:absolute;right:calc(var(--sr) + 10px);top:calc(var(--st) + 106px);display:flex;gap:8px}
+#tSys .pill{font-size:14px}
+@media (min-height:521px) and (min-width:641px){#tSys{top:calc(var(--st) + 168px)}}
+#tMenu{padding:0 10px}
+#tBuild{border-color:#5fff9f;color:#b8ffd5}
+#tDock{position:absolute;left:50%;bottom:calc(var(--sb) + 24px);transform:translateX(-50%);height:50px;padding:0 26px;font-size:17px;
+  background:var(--accent);color:#04101c;border-color:var(--accent);box-shadow:0 0 22px rgba(127,216,255,.45);white-space:nowrap}
+#tDock.on{transform:translateX(-50%) scale(.95)}
+#tBuildBar{position:absolute;left:50%;bottom:calc(var(--sb) + 68px);transform:translateX(-50%);display:flex;align-items:center;gap:8px}
+#tBuildBar .sq{position:static}
+#tDist{min-width:58px;text-align:center;font-weight:700;font-size:16px;text-shadow:0 1px 3px #000}
+#tBlock{font-size:13px;color:var(--dim);white-space:nowrap;text-shadow:0 1px 3px #000;margin-right:4px}
+#tBlock.no{color:var(--hot)}
+#tRemove.sel{background:rgba(255,93,115,.3);border-color:var(--hot);color:#fff}
+body.touch.building #tFire{display:none}
+body.touch.building #tBoost{right:calc(var(--sr) + 24px)}
+
+/* HUD while touch is active: panels let touches through, prompts move out of the controls' way */
+body.touch #cargo,body.touch #flight{pointer-events:none}
+body.touch #prompt,body.touch #hint{display:none}
+body.touch #cursor{width:18px;height:18px;margin:-9px;border-width:1.5px;opacity:.55;transition:opacity .15s}
+body.touch #cursor.lock{opacity:1;border-color:var(--gold);box-shadow:0 0 10px rgba(255,210,122,.7)}
+body.touch #cursor.lock::after{background:var(--gold)}
+body.touch.rm #cursor.build{border-color:var(--hot);box-shadow:0 0 10px rgba(255,93,115,.7)}
+body.touch #toasts{left:50%;right:auto;top:calc(var(--st) + 74px);bottom:auto;transform:translateX(-50%);flex-direction:column;align-items:center;width:max-content;max-width:min(42vw,460px)}
+body.touch .toast{font-size:13px;padding:5px 10px;text-align:center}
+body.touch .toast:nth-child(n+4){display:none}
+body.touch .toast.out{transform:translateY(-8px)}
+body.touch #target{top:calc(var(--st) + 10px)}
+body.touch #hotbar{bottom:calc(var(--sb) + 10px);gap:6px;touch-action:none}
+body.touch .slot{min-width:60px;min-height:48px;padding:6px 6px 5px;font-size:0;line-height:1.2;cursor:default}
+body.touch .slot b{font-size:13px;margin:4px 0 0}
+body.touch .slot .sw{width:18px;height:18px}
+body.touch .slot kbd{display:none}
+body.touch .slot.sel{background:rgba(95,255,159,.14)}
+body.touch #station button,body.touch #help button{min-height:44px}
+body.touch td button{min-height:44px;min-width:64px}
+body.touch #wreck{pointer-events:none}
+.touch-only{display:none}
+body.touch .touch-only{display:inline-block}
+
+/* phones in portrait: ask for landscape */
+#rotate{position:fixed;inset:0;z-index:10;display:none;place-items:center;text-align:center;background:rgba(3,4,10,.94);touch-action:none}
+#rotate div{display:grid;gap:8px;justify-items:center;padding:24px}
+#rotate svg{width:72px;height:72px;fill:none;stroke:var(--accent);stroke-width:2;stroke-linecap:round;stroke-linejoin:round;animation:tilt 2.4s ease-in-out infinite}
+#rotate b{font:700 24px "Chakra Petch",sans-serif}
+#rotate span{color:var(--dim)}
+@keyframes tilt{0%,30%{transform:rotate(0)}60%,100%{transform:rotate(-90deg)}}
+@media (orientation:portrait) and (max-width:600px){body.touch #rotate{display:grid}}
+/* markers sit under the controls; the rest of the HUD stays on top */
+body.touch #touchui{z-index:1}
+body.touch #hud>:not(#markers):not(#dmg){z-index:2}
+body.touch #wreck{z-index:3}
+body.touch .overlay{z-index:4}

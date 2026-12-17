@@ -1,0 +1,34 @@
+/* Multiplayer: lobby, room panel, chat, friend markers */
+#lobby{display:grid;gap:10px;max-width:440px;margin:8px 0 18px}
+#lobby label{display:grid;gap:4px}
+#lobby input{font:500 16px Inter,system-ui,sans-serif;color:var(--ink);background:rgba(255,255,255,.06);border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-height:44px;width:100%}
+#lobby input:focus{outline:2px solid var(--accent);outline-offset:1px}
+#lobby .row{align-items:stretch}
+#lobby #launch{margin:0}
+#joinCode{max-width:120px;text-transform:uppercase;letter-spacing:3px;font-family:"Chakra Petch",sans-serif!important;font-weight:700!important;text-align:center}
+#netStatus{margin:0;min-height:1.4em}
+#netStatus.bad{color:var(--hot)}#netStatus.good{color:#5fff9f}
+#netPanel{top:190px;right:14px;width:220px;font-size:13px;cursor:default}
+.nethead{display:flex;justify-content:space-between;gap:8px;font-family:"Chakra Petch",sans-serif}
+.nethead b{color:var(--accent)}.nethead span{color:var(--dim)}
+#netPlayers{list-style:none;margin:8px 0;padding:0;display:grid;gap:3px}
+#netPlayers li{display:flex;align-items:center;gap:7px;overflow:hidden}
+#netPlayers li i{flex:none;width:9px;height:9px;border-radius:50%}
+#netPlayers li span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#netPlayers li small{margin-left:auto;color:var(--dim)}
+.netbtns{display:flex;gap:6px}
+.netbtns button{flex:1;min-height:32px;padding:4px 6px;font-size:13px}
+#netLink{margin-top:8px;width:100%;font:12px Inter,sans-serif;color:var(--ink);background:rgba(0,0,0,.4);border:1px solid var(--line);border-radius:6px;padding:6px}
+#chatLog{position:fixed;left:14px;bottom:210px;width:min(360px,calc(100vw - 28px));display:flex;flex-direction:column;gap:3px;pointer-events:none;font-size:14px}
+#chatLog div{background:var(--panel);padding:4px 10px;border-radius:6px;transition:opacity .6s;overflow-wrap:anywhere;text-shadow:0 1px 2px #000}
+#chatLog div.sys{color:var(--dim);font-style:italic}
+#chatLog div.old{opacity:0}
+#chatLog.open div.old{opacity:.85}
+#chatLog:not(.open) div:nth-last-child(n+7){display:none}
+#chatForm{position:fixed;left:14px;bottom:170px;width:min(360px,calc(100vw - 28px))}
+#chatInput{width:100%;font:15px Inter,sans-serif;color:var(--ink);background:rgba(8,11,24,.9);border:1px solid var(--accent);border-radius:8px;padding:8px 12px;outline:none}
+#netBanner{position:fixed;left:50%;top:86px;transform:translateX(-50%);max-width:min(560px,calc(100vw - 28px));background:var(--panel);border:1px solid var(--accent);border-radius:10px;padding:8px 16px;text-align:center;font-weight:600;pointer-events:none;backdrop-filter:blur(8px)}
+.marker.friend .dot{border-color:var(--pc);border-radius:50%;transform:none}
+.marker.friend.off .dot{background:var(--pc)}
+.marker.friend b{color:var(--pc)}
+@media(max-height:560px){#chatLog{bottom:150px;width:min(300px,calc(100vw - 28px))}#chatForm{bottom:110px}#chatLog:not(.open) div:nth-last-child(n+4){display:none}#netPanel{top:auto;bottom:60px}}
