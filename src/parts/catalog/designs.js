@@ -58,12 +58,12 @@ const frigate = [];
   }
   // flanks: cargo modules, sloped bows, reactors and side drives
   for (const s of [1, -1]) {
-    const fx = s > 0 ? 2 : -4;
+    const fx = s > 0 ? 2 : -3;
     for (const z of [-8, -5, -2]) add('cargo-box-l', fx, 0, z, 1);
     for (const dx of [0, 1]) for (const y of [0, 1]) add('arm-slope-l', fx + dx, y, -10, 0);
     add('pwr-fusion-l', s > 0 ? 2 : -4, -1, 1, 1);
     add('eng-l', s > 0 ? 2 : -4, -1, 4, 0);
-    add(s > 0 ? 'deco-nav-g' : 'deco-nav-r', s > 0 ? 3 : -4, 2, -7, 0);
+    add(s > 0 ? 'deco-nav-g' : 'deco-nav-r', s > 0 ? 3 : -3, 2, -7, 0);
   }
   // main drive and tail
   add('eng-capital', -1, -1, 6, 0);

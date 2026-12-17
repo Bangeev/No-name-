@@ -4,7 +4,7 @@
 // Every peer message is untrusted: it is validated, clamped and rate limited before use.
 import * as THREE from 'three';
 import { Peer } from 'peerjs';
-import { createShipFromBlueprint } from './shipdesign.js';
+import { createShipRuntime } from './shipdesign.js';
 import { BLOCKS } from './build.js';
 import { WS_KEY } from './world/state.js'; // [world]
 import './net.css';
@@ -86,12 +86,13 @@ function errorText(e, code) {
 }
 
 // ---------- remote ship look ----------
-// The one place remote ships are built. `appearance` is the opaque, untrusted JSON a peer sent
-// from its getAppearance() hook (null for now). Returns { group, flames?, nozzles?, laserOrigin? }.
+// The one place remote ships are built. `appearance` is the opaque, untrusted JSON a peer sent from its
+// getAppearance() hook: a v2 blueprint. Returns a ShipRuntime ({ group, flames, nozzles, laserOrigin, ... }).
 export function makeRemoteShipMesh(appearance) {
-  // Untrusted blueprint from a peer: createShipFromBlueprint validates it and falls back to the starter ship.
-  // No point light per remote ship: every light adds shading cost to the whole scene.
-  return createShipFromBlueprint(appearance, { light: false });
+  // createShipRuntime validates untrusted blueprints and falls back to the starter ship. No point light
+  // per remote ship (every light adds shading cost to the whole scene); far LOD and time-sliced building
+  // keep big remote ships cheap.
+  return createShipRuntime(appearance, { light: false, lod: true, sliced: true });
 }
 // Ship meshes share materials with the local player's ship: free only their own geometry.
 const freeShip = mesh => mesh.dispose?.();

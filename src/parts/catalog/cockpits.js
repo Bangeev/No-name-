@@ -134,7 +134,7 @@ part({
   id: 'ck-cab', name: 'Hauler Cab', category: 'cockpit', size: [2, 2, 2], tier: 2,
   mass: 9, hp: 260, cost: { iron: 30, plates: 10, circuits: 4, optics: 2 },
   stats: { crew: 2, sensor: 500 },
-  attach: faces([2, 2, 2], ['+z', '-y', '+x', '-x'], (c, f) => f !== '+x' && f !== '-x' || c[2] === 1),
+  attach: faces([2, 2, 2], ['+z', '-y', '+y', '+x', '-x'], (c, f) => f !== '+x' && f !== '-x' || c[2] === 1),
   mounts: [seat([-0.6, 0.1, -0.4], 0), seat([0.6, 0.1, -0.4], 1), { kind: 'light', pos: [0, -0.7, -1.5], dir: [0, 0, -1], data: { color: GLOW.white, spot: true, range: 120 } }],
   paintable: true, tags: ['nose'],
   desc: 'Roomy freighter cab with a panoramic windscreen.',

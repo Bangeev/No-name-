@@ -1,13 +1,13 @@
 import * as THREE from 'three';
 import { panelTexture, repeat } from './textures.js';
-import { createShipFromBlueprint, starterBlocks } from './shipdesign.js';
+import { createShipFromBlueprint, starterDesign } from './shipdesign.js';
 
 const PANEL = panelTexture(9);
 const glowMat = (c, k) => new THREE.MeshBasicMaterial({ color: new THREE.Color(c).multiplyScalar(k) });
 
-// Player ship: generated from a block blueprint (see shipdesign.js), facing -Z, centred on its centre of mass.
-export function createPlayerShip(bp) {
-  return createShipFromBlueprint(bp ?? starterBlocks(), { light: true });
+// Player ship: a modular ShipRuntime (see shipdesign.js), facing -Z, centred on its centre of mass.
+export function createPlayerShip(bp, opts = {}) {
+  return createShipFromBlueprint(bp ?? starterDesign(), { light: true, ...opts });
 }
 
 const DRONE_COLORS = ['#e8d8b8', '#9fb3c8', '#d07a5a', '#c8c8d8', '#7aa890'];

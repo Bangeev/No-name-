@@ -78,7 +78,12 @@ export const SLOTS = ['paint', 'metal', 'dark', 'trim', 'glass', 'glow', 'decal'
  * @property {boolean} [paintable]
  * @property {boolean} [unique]  at most one per ship (e.g. a command bridge)
  * @property {string} [desc]
- * @property {string} [mirror]  id of the chiral twin (left/right wing pairs); the shipyard's mirror tool swaps to it
+ * @property {'x'|'y'|'z'|'xy'|'xz'|'yz'|string} [mirror]  how the X-mirror tool reflects this part (default 'x'):
+ *   an axis ('x','y','z') or axis swap ('xy','xz','yz') under which the shape is unchanged in part-local
+ *   space, or the id of the chiral twin part (the twin is this part reflected across its local X)
+ * @property {boolean} [command]  cockpit-category parts command the ship unless this is false (crew seats);
+ *   a ship needs exactly one command part, and everything must connect to it
+ * @property {boolean} [solid]   the geometry fills the whole footprint box, so fully enclosed copies can be culled
  * @property {string[]} [tags]  free-form hints for palettes and AI ('wing', 'light', 'surface' ...)
  * @property {(b: PartBuilder) => void} build  adds geometry in part-local metres, origin at the centre of the
  *   un-rotated footprint box, axes as the ship's (-Z forward)
@@ -91,7 +96,9 @@ export const SLOTS = ['paint', 'metal', 'dark', 'trim', 'glass', 'glow', 'decal'
  *
  * @typedef {Object} PartBuilder
  * @property {(slot: string, geo: THREE.BufferGeometry, color?: THREE.ColorRepresentation) => void} add
+ *   color may be PAINT_GLOW on the 'glow' slot: the glow then follows the part's paint swatch
  */
+export const PAINT_GLOW = 'paint-glow';
 
 const PARTS = new Map();
 export function registerPart(def) {
@@ -123,6 +130,13 @@ export const partsIn = cat => allParts().filter(p => p.category === cat);
  * @property {(ray: THREE.Ray, far: number) => ({part: PartInstance, point: THREE.Vector3, distance: number}|null)} raycast
  * @property {(event: 'damaged'|'partDestroyed'|'detached'|'destroyed'|'rebuilt', fn: Function) => () => void} on
  * @property {() => void} dispose
+ * Added by the core runtime (optional for other implementations):
+ * @property {boolean} destroyed          the command part is gone
+ * @property {() => void} repair          restores every part (docking, respawn)
+ * @property {Array<{c: THREE.Vector3, r: number}>} collisionSpheres  ship-local, a few per chunk, live parts only
+ * @property {THREE.Object3D[]} nozzles  exhaust points, children of group (up to 6)
+ * @property {THREE.Object3D[]} flames          flames[0].scale.z sets every thruster flame length
+ * @property {THREE.Vector3} laserOrigin  ship-local origin of the main mining beam
  *
  * @typedef {Object} HitOpts
  * @property {'kinetic'|'energy'|'explosive'} type
@@ -147,4 +161,6 @@ export const partsIn = cat => allParts().filter(p => p.category === cat);
  * @property {THREE.Vector3} pos  ship-local
  * @property {THREE.Vector3} dir  ship-local unit
  * @property {Object} data
+ * @property {boolean} [blocked]  exhaust or barrel obstructed by another part: gives no thrust / cannot fire
+ * @property {number} [index]     position in ShipRuntime.mounts
  */

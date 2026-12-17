@@ -47,8 +47,10 @@ On phones and tablets the left stick flies and the right stick steers. **Fire** 
 | `src/asteroids.js` | Chunked, endless asteroid field and ore types |
 | `src/stations.js` | The five stations, their economy data and specialities |
 | `src/ship.js` | Player ship and traffic drones |
-| `src/shipdesign.js` | Ship blocks, blueprint encoding, stats, validation and merged-mesh generation |
-| `src/shipyard.js` | Shipyard: the voxel editor for your ship, opened while docked |
+| `src/shipdesign.js` | Public ship API: `createShipRuntime(blueprint)`, stats, blueprint decoding, multiplayer appearance |
+| `src/shipyard.js` | Shipyard: the part editor for your ship, opened while docked (blueprint book, share codes, salvage fitting) |
+| `src/core/` | Modular ship core: grid and rotations, layout and attachment checks, chunked merged meshes with face culling and a far LOD, the ShipRuntime (part damage, break-off debris, raycasts), blueprints v2, presets, thumbnails |
+| `src/parts/structure.js` | Core hull shapes (blocks, slopes, corners, plates, struts, armour) and the starter functional parts |
 | `src/pirates.js` | Raider AI (roles, steering, avoidance, retreat), debris, salvage pods |
 | `src/parts/weapons.js` | Weapon parts (`w-*`): geometry, mounts, stats, costs, turret heads |
 | `src/combat/defs.js` | Weapon and damage tables (pure data) |
@@ -81,6 +83,15 @@ On phones and tablets the left stick flies and the right stick steers. **Fire** 
 | `src/parts/catalog/` | The part catalog (cockpits, wings, engines, power, cargo, armour, utility, cosmetics) and example blueprints |
 | `parts.html`, `src/parts/gallery.js` | Dev-only parts gallery: open `/parts.html` on the dev server (`?cat=engine`, `?view=sheet`, `?view=designs`) |
 | `src/world/` | The universe layer: points of interest, planetesimals, wrecks, anomalies, scanner, economy, refining, contracts, unlocks and the station overlay (see below) |
+
+## Ships and the shipyard
+
+Every ship is built from parts on a 1.5 m grid (up to about 128 cells long and 4000 parts). Parts take any of 24 orientations and join only where their attachable faces touch; everything must connect to one cockpit. The shipyard checks this live: red parts are loose or overlapping, amber ones have a blocked exhaust or barrel.
+
+- Build tools: Build (B), Erase (E), Paint (P), Select (S, drag a box). R / T / G rotate the part (Shift turns back), M toggles the X mirror (chiral parts such as wings swap to their twin), Ctrl+Z / Ctrl+Y undo and redo, Ctrl+C / Ctrl+V copy and paste a selection, F frames the ship. On touch screens: tap to place, drag to orbit, pinch to zoom, on-screen rotate buttons.
+- Parts cost materials from your hold, refunded when removed; Cancel puts everything back. Locked parts show why (licence, data core or the station's yard tier). Salvaged weapon parts fit for free, and unbolted weapons go back on the rack as spare parts.
+- Blueprints: save designs to the book (with thumbnails), load presets, or copy a share code (`SF2:...`) for friends. A design you cannot afford yet loads partially, growing out from the cockpit.
+- Flight stats come from the live parts: thrust over mass gives acceleration and top speed, RCS torque over the moment of inertia gives turn rate, holds give cargo, shield parts and the hull base give shields. Each hit damages the part it strikes (armour shrugs off part of every hit); parts cut off from the cockpit break away as debris, and losing the cockpit loses the ship. Docking repairs everything.
 
 ## Interface
 - **HUD:** credits and cargo top left, speed, shield, hull and power top right, the target panel top centre, weapon groups along the bottom, the scanner bottom right. On phones the HUD moves to the top edge so the thumb controls stay clear.
