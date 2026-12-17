@@ -1,16 +1,69 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Playground</title>
-  <style>
-    html, body { margin: 0; height: 100%; overflow: hidden; background: #05060a; }
-    #hud { position: fixed; top: 16px; left: 16px; color: #cfe3ff; font: 14px/1.4 system-ui, sans-serif; opacity: .8; pointer-events: none; }
-  </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Starforge</title>
+<meta name="claude:search" content="Starforge is an open-world 3D space game played in the browser. Fly a starship between space stations, mine glowing asteroids for iron, copper, ice, titanium and crystal, trade at stations, buy ship upgrades and build your own outpost block by block. Deep-space look with nebulae, ringed planets, neon-lit stations and passing freighters, in the spirit of sandbox space sims and mining games.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 </head>
 <body>
-  <div id="hud">Playground · drag to orbit · scroll to zoom</div>
-  <script type="module" src="/src/main.js"></script>
+<canvas id="c"></canvas>
+
+<div id="hud" hidden>
+  <section id="cargo" class="panel">
+    <div class="credits"><span id="credits">0</span><small> credits</small></div>
+    <div class="bar"><i id="cargoBar"></i></div>
+    <div class="sub" id="cargoText"></div>
+    <ul id="ores"></ul>
+  </section>
+  <section id="flight" class="panel">
+    <div class="speed"><span id="speed">0</span><small> m/s</small></div>
+    <div class="sub" id="modeText">Flight</div>
+    <div class="sub" id="upText"></div>
+  </section>
+  <div id="reticle"></div>
+  <div id="cursor"></div>
+  <div id="target" hidden><b id="tName"></b><div class="bar"><i id="tBar"></i></div><span id="tInfo"></span></div>
+  <div id="markers"></div>
+  <div id="prompt" hidden></div>
+  <div id="toasts"></div>
+  <div id="hotbar" hidden></div>
+  <div id="hint">H controls · B build · F dock · M mute</div>
+</div>
+
+<div id="start" class="overlay">
+  <div class="card">
+    <h1>Starforge</h1>
+    <p class="lead">An open sector of space is yours. Mine asteroids for iron, copper, ice, titanium and crystal. Sell at four stations, upgrade your ship and build your own outpost, block by block.</p>
+    <button id="launch" class="primary">Launch</button>
+    <div id="keys1" class="keys"></div>
+    <p class="small">Best with a mouse and keyboard. Progress saves in this browser.</p>
+  </div>
+</div>
+
+<div id="help" class="overlay" hidden>
+  <div class="card">
+    <h2>Controls</h2>
+    <div id="keys2" class="keys"></div>
+    <div class="row"><button id="closeHelp" class="primary">Back to flight</button><button id="resetSave" class="ghost">Start over</button></div>
+  </div>
+</div>
+
+<div id="station" class="overlay" hidden>
+  <div class="card wide">
+    <header><h2 id="stName"></h2><p id="stBlurb"></p></header>
+    <div class="cols">
+      <section><h3>Market</h3><table id="market"></table><button id="sellAll" class="primary">Sell all cargo</button></section>
+      <section><h3>Ship upgrades</h3><div id="upgrades"></div></section>
+      <section><h3>Contract</h3><div id="contract"></div></section>
+    </div>
+    <button id="undock" class="ghost">Undock (F)</button>
+  </div>
+</div>
+
+<script type="module" src="./src/main.js"></script>
 </body>
 </html>

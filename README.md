@@ -1,18 +1,39 @@
-# Playground
+# Starforge
 
-A sandbox for games, animations and visual experiments. We push straight to `main`.
+An open-world 3D space game that runs in the browser. Fly between space stations, mine asteroids for five materials, trade, upgrade your ship and build your own outpost block by block.
 
-## Stack
-- [Three.js](https://threejs.org) for 3D, with post-processing (bloom) set up
-- [Vite](https://vitejs.dev) for dev server and builds
+Everything is generated in code: ships, stations, planets, the nebula sky, textures and the synthesized sound. There are no asset files.
 
-## Run
+## Play
 ```bash
 npm install
 npm run dev      # dev server with hot reload
-npm run build    # production build in dist/
+npm run build    # static build in dist/, ready to host anywhere
 ```
 
-## Layout
-- `index.html`: entry page
-- `src/main.js`: demo scene (animated pillar field, glowing core, particles)
+## Controls
+| Input | Action |
+|---|---|
+| Mouse | Steer toward the cursor |
+| W / S | Thrust forward / reverse |
+| A / D, Space / C | Strafe, rise / sink |
+| Q / E | Roll |
+| Shift | Boost |
+| Left click | Mining laser |
+| B | Build mode (1–6 pick block, click place, right click remove, wheel distance) |
+| F | Dock at a nearby station |
+| V | Chase or cockpit camera |
+| H / M | Controls / mute |
+
+## Code map
+| File | What it does |
+|---|---|
+| `src/main.js` | Game loop, flight, mining, docking, market, saving, HUD |
+| `src/sky.js` | Procedural nebula and star shader, sun direction |
+| `src/planets.js` | Planet textures, atmospheres, rings |
+| `src/asteroids.js` | Chunked, endless asteroid field and ore types |
+| `src/stations.js` | The four stations and their prices |
+| `src/ship.js` | Player ship and traffic drones |
+| `src/build.js` | Block building system and starter outpost |
+| `src/particles.js` | Glow particles and space dust |
+| `src/audio.js` | Synthesized engine, laser and ambient sound |

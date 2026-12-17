@@ -1,97 +1,561 @@
 import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import './style.css';
+import { createSky, SUN_DIR } from './sky.js';
+import { createPlanets } from './planets.js';
+import { AsteroidField, ORES, ORE_IDS } from './asteroids.js';
+import { createStations } from './stations.js';
+import { createPlayerShip, createDrone } from './ship.js';
+import { Particles, Dust } from './particles.js';
+import { BuildSystem, BLOCKS, CELL, starterOutpost } from './build.js';
+import { Sfx } from './audio.js';
 
-const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+{
+const $ = id => document.getElementById(id);
+const SAVE_KEY = 'starforge-save-v1';
+const OUTPOST_CELL = [45, 0, 30];
+const OUTPOST = new THREE.Vector3(...OUTPOST_CELL).multiplyScalar(CELL);
+const START = new THREE.Vector3(60, 40, 420);
+const UPGRADES = {
+  laser: { name: 'Mining laser', desc: 'Cuts faster, reaches further', base: 300 },
+  cargo: { name: 'Cargo hold', desc: '+40 cargo space', base: 250 },
+  engine: { name: 'Engines', desc: 'Higher top speed and thrust', base: 280 },
+};
+const MAX_UP = 5;
+const upCost = (k, lvl) => Math.round(UPGRADES[k].base * Math.pow(lvl + 1, 1.6) / 10) * 10;
+
+// ---------- renderer & scene ----------
+const canvas = $('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
 renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-document.body.appendChild(renderer.domElement);
-
 const scene = new THREE.Scene();
-scene.fog = new THREE.FogExp2(0x05060a, 0.035);
-
-const camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.1, 200);
-camera.position.set(0, 6, 14);
-
-const controls = new OrbitControls(camera, renderer.domElement);
-controls.enableDamping = true;
-controls.autoRotate = true;
-controls.autoRotateSpeed = 0.6;
-
-scene.add(new THREE.AmbientLight(0x404a6a, 0.6));
-const key = new THREE.PointLight(0x66aaff, 60, 40);
-key.position.set(0, 4, 0);
-scene.add(key);
-
-// Glowing core
-const core = new THREE.Mesh(
-  new THREE.IcosahedronGeometry(1.4, 3),
-  new THREE.MeshStandardMaterial({ color: 0x223355, emissive: 0x3399ff, emissiveIntensity: 1.6, metalness: 0.3, roughness: 0.2, flatShading: true })
-);
-core.position.y = 2;
-scene.add(core);
-
-// Field of animated pillars
-const COUNT = 40;
-const pillars = new THREE.InstancedMesh(
-  new THREE.BoxGeometry(0.35, 1, 0.35),
-  new THREE.MeshStandardMaterial({ metalness: 0.6, roughness: 0.35 }),
-  COUNT * COUNT
-);
-const dummy = new THREE.Object3D();
-const color = new THREE.Color();
-scene.add(pillars);
-
-// Orbiting particles
-const P = 3000;
-const pos = new Float32Array(P * 3);
-for (let i = 0; i < P; i++) {
-  const r = 3 + Math.random() * 9, a = Math.random() * Math.PI * 2;
-  pos.set([Math.cos(a) * r, Math.random() * 8, Math.sin(a) * r], i * 3);
-}
-const pGeo = new THREE.BufferGeometry();
-pGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-const particles = new THREE.Points(pGeo, new THREE.PointsMaterial({ color: 0x88ccff, size: 0.05, transparent: true, opacity: 0.8 }));
-scene.add(particles);
+const camera = new THREE.PerspectiveCamera(65, innerWidth / innerHeight, 1, 40000);
+scene.add(new THREE.HemisphereLight(0x6f80b8, 0x2a1820, 0.9));
+const fill = new THREE.DirectionalLight(0x9fb4ff, 0.9); // soft light from the viewer so shadowed sides stay readable
+fill.position.set(0.3, 0.6, 1); camera.add(fill); camera.add(fill.target); fill.target.position.set(0, 0, -1);
+scene.add(camera);
+const sunLight = new THREE.DirectionalLight(0xfff0dd, 2.8);
+sunLight.position.copy(SUN_DIR).multiplyScalar(1000);
+scene.add(sunLight);
+const sky = createSky(); scene.add(sky);
+const planets = createPlanets(scene);
+const stations = createStations(scene);
 
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
-composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 1.1, 0.6, 0.15));
+const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.9, 0.55, 0.8);
+composer.addPass(bloom);
+composer.addPass(new OutputPass());
+
+// ---------- game state ----------
+const fresh = () => ({ v: 1, credits: 150, cargo: Object.fromEntries(ORE_IDS.map(k => [k, 0])), up: { laser: 0, cargo: 0, engine: 0 },
+  blocks: starterOutpost(...OUTPOST_CELL), depleted: [], contracts: {}, ship: null });
+let S;
+const depleted = new Set();
+const build = new BuildSystem(scene);
+let field;
+const particles = new Particles(scene, 6000);
+const dust = new Dust(scene);
+const sfx = new Sfx();
+
+const player = createPlayerShip();
+scene.add(player.group);
+const ship = { pos: player.group.position, quat: player.group.quaternion, vel: new THREE.Vector3(), ang: new THREE.Vector3(), throttle: 0 };
+
+const drones = [];
+for (let i = 0; i < 12; i++) {
+  const obj = createDrone(i); scene.add(obj);
+  const d = { obj, from: stations[i % 4] };
+  newRoute(d); d.t = Math.random();
+  drones.push(d);
+}
+function newRoute(d) {
+  const others = stations.filter(s => s !== d.from);
+  const to = others[Math.floor(Math.random() * others.length)];
+  const jitter = () => new THREE.Vector3((Math.random() - 0.5) * 900, (Math.random() - 0.5) * 500, (Math.random() - 0.5) * 900);
+  const a = d.from.position.clone().add(new THREE.Vector3(0, 260, 0)), b = to.position.clone().add(new THREE.Vector3(0, -200, 0));
+  d.curve = new THREE.CubicBezierCurve3(a, a.clone().add(jitter()), b.clone().add(jitter()), b);
+  d.speed = 70 / d.curve.getLength(); d.t = 0; d.to = to;
+}
+
+const cap = () => 60 + S.up.cargo * 40;
+const used = () => ORE_IDS.reduce((a, k) => a + S.cargo[k], 0);
+const laserDps = () => 22 * (1 + 0.55 * S.up.laser);
+const laserRange = () => 360 + 60 * S.up.laser;
+const maxSpeed = () => 95 + 28 * S.up.engine;
+
+// ---------- UI ----------
+const KEYS = [
+  ['Mouse', 'Steer toward the cursor'], ['W / S', 'Thrust forward / reverse'], ['A / D', 'Strafe'], ['Space / C', 'Rise / sink'],
+  ['Q / E', 'Roll'], ['Shift', 'Boost'], ['Arrows', 'Turn without the mouse'], ['Left click', 'Mining laser'],
+  ['B', 'Build mode: 1–6 pick block, click place, right click remove, wheel sets distance'], ['F', 'Dock near a station'],
+  ['V', 'Chase or cockpit camera'], ['H', 'Controls'], ['M', 'Mute'],
+];
+for (const id of ['keys1', 'keys2']) $(id).innerHTML = KEYS.map(([k, d]) => `<kbd>${k}</kbd><span>${d}</span>`).join('');
+$('ores').innerHTML = ORE_IDS.map(k => `<li id="ore-${k}"><i style="background:${ORES[k].color}"></i>${ORES[k].name}<b>0</b></li>`).join('');
+$('hotbar').innerHTML = BLOCKS.map((b, i) => `<div class="slot" id="slot-${i}"><kbd>${i + 1}</kbd><div class="sw" style="background:${b.color}"></div><b>${b.name}</b>${Object.entries(b.cost).map(([k, n]) => `${n} ${ORES[k].name}`).join(' + ')}</div>`).join('');
+
+function refreshCargo(flash) {
+  $('credits').textContent = Math.floor(S.credits).toLocaleString();
+  const u = used(), c = cap();
+  $('cargoBar').style.width = Math.min(100, (u / c) * 100) + '%';
+  $('cargoBar').style.background = u >= c ? 'var(--hot)' : '';
+  $('cargoText').textContent = `${u} / ${c} cargo`;
+  for (const k of ORE_IDS) {
+    const li = $('ore-' + k);
+    li.querySelector('b').textContent = S.cargo[k];
+    if (flash === k) { li.classList.add('flash'); clearTimeout(li._t); li._t = setTimeout(() => li.classList.remove('flash'), 300); }
+  }
+  $('upText').textContent = `Laser ${S.up.laser + 1} · Hold ${S.up.cargo + 1} · Engine ${S.up.engine + 1}`;
+  refreshHotbar();
+}
+function toast(msg, kind = '') {
+  const d = document.createElement('div');
+  d.className = 'toast ' + kind; d.textContent = msg;
+  const box = $('toasts'); box.prepend(d);
+  while (box.children.length > 5) box.lastChild.remove();
+  setTimeout(() => d.classList.add('out'), 2800);
+  setTimeout(() => d.remove(), 3400);
+}
+const canAfford = cost => Object.entries(cost).every(([k, n]) => S.cargo[k] >= n);
+let selBlock = 0;
+function refreshHotbar() {
+  BLOCKS.forEach((b, i) => {
+    const el = $('slot-' + i);
+    el.classList.toggle('sel', i === selBlock);
+    el.classList.toggle('no', !canAfford(b.cost));
+  });
+}
+
+const markers = [...stations.map(s => ({ name: s.name, pos: s.position, home: false })), { name: 'Your outpost', pos: OUTPOST, home: true }];
+markers.forEach(m => {
+  m.el = document.createElement('div');
+  m.el.className = 'marker' + (m.home ? ' home' : '');
+  m.el.innerHTML = `<div class="dot"></div><b></b><span></span>`;
+  m.el.querySelector('b').textContent = m.name;
+  $('markers').appendChild(m.el);
+});
+const _v = new THREE.Vector3();
+function updateMarkers() {
+  const W = innerWidth, H = innerHeight;
+  for (const m of markers) {
+    _v.copy(m.pos).project(camera);
+    let x = _v.x, y = _v.y;
+    const behind = _v.z > 1;
+    if (behind) { x = -x; y = -y; }
+    const yl = y > 0 ? 0.62 : 0.8;
+    const off = behind || Math.abs(x) > 0.9 || Math.abs(y) > yl;
+    if (off) { const k = Math.max(Math.abs(x) / 0.9, Math.abs(y) / yl, 0.0001); x /= k; y /= k; }
+    m.el.style.left = ((x * 0.5 + 0.5) * W) + 'px';
+    m.el.style.top = ((-y * 0.5 + 0.5) * H) + 'px';
+    m.el.classList.toggle('off', off);
+    const d = m.pos.distanceTo(ship.pos);
+    m.el.querySelector('span').textContent = d > 1000 ? (d / 1000).toFixed(1) + ' km' : Math.round(d) + ' m';
+  }
+}
+
+// ---------- input ----------
+const keys = new Set();
+const mouse = { x: innerWidth / 2, y: innerHeight / 2, nx: 0, ny: 0, inside: false, lmb: false };
+let mode = 'menu'; // menu | flight | build | docked
+let cockpit = false, helpOpen = false, placeDist = 40;
+addEventListener('keydown', e => {
+  if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(e.code)) e.preventDefault();
+  keys.add(e.code);
+  if (e.repeat || mode === 'menu') return;
+  switch (e.code) {
+    case 'KeyH': setHelp(!helpOpen); break;
+    case 'Escape': if (helpOpen) setHelp(false); else if (mode === 'docked') undock(); else if (mode === 'build') setMode('flight'); break;
+    case 'KeyB': if (mode === 'flight') setMode('build'); else if (mode === 'build') setMode('flight'); break;
+    case 'KeyF': if (mode === 'docked') undock(); else tryDock(); break;
+    case 'KeyV': cockpit = !cockpit; break;
+    case 'KeyM': sfx.muted = !sfx.muted; toast(sfx.muted ? 'Sound off' : 'Sound on'); break;
+    default:
+      if (/^Digit[1-6]$/.test(e.code)) { selBlock = +e.code.slice(5) - 1; refreshHotbar(); if (mode === 'flight') setMode('build'); }
+  }
+});
+addEventListener('keyup', e => keys.delete(e.code));
+addEventListener('blur', () => { keys.clear(); mouse.lmb = false; });
+canvas.addEventListener('pointermove', e => {
+  mouse.x = e.clientX; mouse.y = e.clientY; mouse.inside = true;
+  mouse.nx = (e.clientX / innerWidth) * 2 - 1; mouse.ny = -((e.clientY / innerHeight) * 2 - 1);
+});
+canvas.addEventListener('pointerleave', () => { mouse.inside = false; mouse.lmb = false; });
+canvas.addEventListener('pointerdown', e => {
+  sfx.init();
+  mouse.inside = true;
+  if (mode === 'build') { if (e.button === 0) placeBlock(); if (e.button === 2) removeBlock(); return; }
+  if (e.button === 0) mouse.lmb = true;
+});
+addEventListener('pointerup', e => { if (e.button === 0) mouse.lmb = false; });
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+canvas.addEventListener('wheel', e => { if (mode === 'build') placeDist = THREE.MathUtils.clamp(placeDist + Math.sign(e.deltaY) * 6, 16, 140); e.preventDefault(); }, { passive: false });
+
+function setHelp(v) { helpOpen = v; $('help').hidden = !v; document.body.classList.toggle('menu', v || mode === 'docked'); }
+$('closeHelp').onclick = () => setHelp(false);
+$('resetSave').onclick = () => {
+  try { localStorage.removeItem(SAVE_KEY); } catch {}
+  applySave(fresh()); setHelp(false); toast('Fresh start: new ship, new outpost', 'gold');
+};
+function setMode(m) {
+  mode = m;
+  $('hotbar').hidden = m !== 'build';
+  $('cursor').classList.toggle('build', m === 'build');
+  $('modeText').textContent = m === 'build' ? 'Build mode' : m === 'docked' ? 'Docked' : 'Flight';
+  if (m !== 'build') build.showGhost(null);
+  mouse.lmb = false;
+  document.body.classList.toggle('menu', m === 'docked' || m === 'menu' || helpOpen);
+  $('cursor').hidden = m === 'docked' || m === 'menu';
+  if (m === 'build') toast('Build mode: click to place, right click to remove, B to fly');
+}
+
+// ---------- docking & market ----------
+function nearestStation() {
+  let best = null, bd = Infinity;
+  for (const s of stations) { const d = s.position.distanceTo(ship.pos); if (d < bd) { bd = d; best = s; } }
+  return { st: best, d: bd };
+}
+let docked = null;
+function tryDock() {
+  const { st, d } = nearestStation();
+  if (d > st.dockR) return;
+  if (ship.vel.length() > 70) { toast('Slow down to dock', 'warn'); return; }
+  docked = st; ship.vel.set(0, 0, 0);
+  setMode('docked'); sfx.thud();
+  if (!S.contracts[st.id]) S.contracts[st.id] = makeContract(st);
+  $('station').hidden = false;
+  renderStation();
+  save();
+}
+function undock() { $('station').hidden = true; docked = null; setMode('flight'); }
+$('undock').onclick = undock;
+function price(st, k) { return Math.max(1, Math.round(ORES[k].value * st.prices[k])); }
+function makeContract(st) {
+  const ore = st.wants[Math.floor(Math.random() * st.wants.length)];
+  const amount = 8 + Math.floor(Math.random() * 6) * 4 + (ore === 'crystal' ? 0 : 8);
+  return { ore, amount, reward: Math.round(amount * ORES[ore].value * 2.3 / 5) * 5 };
+}
+function renderStation() {
+  const st = docked;
+  $('stName').textContent = st.name; $('stBlurb').textContent = st.blurb;
+  $('market').innerHTML = '<tr><td>Ore</td><td>Price</td><td>Hold</td><td></td></tr>' + ORE_IDS.map(k => {
+    const p = price(st, k), m = st.prices[k];
+    return `<tr><td><i style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${ORES[k].color};margin-right:6px"></i>${ORES[k].name}</td>
+      <td class="${m > 1.05 ? 'good' : m < 0.95 ? 'bad' : ''}">${p}</td><td>${S.cargo[k]}</td>
+      <td><button data-sell="${k}" ${S.cargo[k] ? '' : 'disabled'}>Sell</button></td></tr>`;
+  }).join('');
+  $('sellAll').disabled = !used();
+  $('upgrades').innerHTML = Object.entries(UPGRADES).map(([k, u]) => {
+    const lvl = S.up[k], cost = upCost(k, lvl), maxed = lvl >= MAX_UP;
+    return `<div class="up"><div><b>${u.name}</b><small>${u.desc}</small><div class="pips">${Array.from({ length: MAX_UP + 1 }, (_, i) => `<i class="${i <= lvl ? 'on' : ''}"></i>`).join('')}</div></div>
+      <button data-up="${k}" ${maxed || S.credits < cost ? 'disabled' : ''}>${maxed ? 'Max' : cost + ' cr'}</button></div>`;
+  }).join('');
+  const c = S.contracts[st.id];
+  $('contract').innerHTML = `<p>Deliver <b>${c.amount} ${ORES[c.ore].name}</b> for <b style="color:var(--gold)">${c.reward} credits</b>.</p>
+    <p class="small">You have ${S.cargo[c.ore]}. Contracts pay more than the market.</p>
+    <button class="primary" id="deliver" ${S.cargo[c.ore] >= c.amount ? '' : 'disabled'}>Deliver</button>`;
+}
+$('station').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b || !docked) return;
+  if (b.dataset.sell) { const k = b.dataset.sell; sell(k, S.cargo[k]); }
+  else if (b.dataset.up) {
+    const k = b.dataset.up, cost = upCost(k, S.up[k]);
+    if (S.credits >= cost && S.up[k] < MAX_UP) { S.credits -= cost; S.up[k]++; sfx.blip(660, 0.25, 'triangle', 0.2); toast(`${UPGRADES[k].name} upgraded to level ${S.up[k] + 1}`, 'gold'); }
+  } else if (b.id === 'sellAll') { ORE_IDS.forEach(k => sell(k, S.cargo[k], true)); sfx.blip(990, 0.2); }
+  else if (b.id === 'deliver') {
+    const c = S.contracts[docked.id];
+    if (S.cargo[c.ore] >= c.amount) {
+      S.cargo[c.ore] -= c.amount; S.credits += c.reward;
+      toast(`Contract done: +${c.reward} credits`, 'gold'); sfx.blip(520, 0.4, 'triangle', 0.25);
+      S.contracts[docked.id] = makeContract(docked);
+    }
+  }
+  refreshCargo(); renderStation(); save();
+});
+function sell(k, n, quiet) {
+  if (!n) return;
+  const gain = n * price(docked, k);
+  S.cargo[k] -= n; S.credits += gain;
+  if (!quiet) sfx.blip(990, 0.15);
+  toast(`Sold ${n} ${ORES[k].name} for ${gain} credits`, 'gold');
+}
+
+// ---------- building ----------
+const ray = new THREE.Raycaster();
+const ndc = new THREE.Vector2();
+let buildTarget = null;
+function updateBuild() {
+  ndc.set(mouse.nx, mouse.ny);
+  ray.setFromCamera(ndc, camera);
+  ray.far = 400;
+  const hit = build.raycast(ray, 260);
+  let cell = null, removeKey = null;
+  if (hit) {
+    const b = build.blocks.get(hit.key);
+    const n = hit.face.normal;
+    cell = [b.x + Math.round(n.x), b.y + Math.round(n.y), b.z + Math.round(n.z)];
+    removeKey = b.id === 'core' ? null : hit.key;
+  } else {
+    const p = ray.ray.at(placeDist, new THREE.Vector3()).divideScalar(CELL);
+    cell = [Math.round(p.x), Math.round(p.y), Math.round(p.z)];
+  }
+  const ok = !build.has(...cell) && canAfford(BLOCKS[selBlock].cost) && new THREE.Vector3(...cell).multiplyScalar(CELL).distanceTo(ship.pos) > 10;
+  buildTarget = { cell, ok, removeKey };
+  build.showGhost(cell, ok);
+}
+function placeBlock() {
+  if (!buildTarget) return;
+  const b = BLOCKS[selBlock];
+  if (!canAfford(b.cost)) { toast(`Need ${Object.entries(b.cost).map(([k, n]) => `${n} ${ORES[k].name}`).join(' + ')}`, 'warn'); sfx.blip(160, 0.15, 'square', 0.08); return; }
+  if (!buildTarget.ok) return;
+  for (const [k, n] of Object.entries(b.cost)) S.cargo[k] -= n;
+  build.set(...buildTarget.cell, b.id);
+  sfx.blip(420, 0.08, 'square', 0.08);
+  refreshCargo();
+}
+function removeBlock() {
+  if (!buildTarget?.removeKey) return;
+  const b = build.remove(buildTarget.removeKey);
+  const def = BLOCKS.find(x => x.id === b.id);
+  if (def) for (const [k, n] of Object.entries(def.cost)) S.cargo[k] += n; // refunds may exceed cargo space: that is fine
+  sfx.blip(260, 0.08, 'square', 0.08);
+  refreshCargo();
+}
+
+// ---------- mining ----------
+const laserMat = new THREE.MeshBasicMaterial({ color: new THREE.Color('#7fe8ff').multiplyScalar(2), transparent: true, opacity: 0.7, blending: THREE.AdditiveBlending, depthWrite: false });
+const laserCore = new THREE.MeshBasicMaterial({ color: new THREE.Color('#ffffff').multiplyScalar(2) });
+const laser = new THREE.Group();
+laser.add(new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 1, 8, 1, true).translate(0, 0.5, 0), laserMat));
+laser.add(new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 1, 6).translate(0, 0.5, 0), laserCore));
+laser.visible = false; scene.add(laser);
+let mineTarget = null, fullWarn = 0, lock = null;
+const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Color(), UP = new THREE.Vector3(0, 1, 0);
+function updateMining(dt, t) {
+  ndc.set(mouse.nx, mouse.ny);
+  ray.setFromCamera(ndc, camera);
+  ray.far = laserRange() + 60;
+  const firing = mouse.lmb && mode === 'flight';
+  const origin = player.laserOrigin.clone().applyMatrix4(player.group.matrixWorld);
+  let hit = null;
+  // Keep the beam locked on the rock it first touched while the button is held.
+  if (firing && lock && !lock.dead && lock.pos.distanceTo(ship.pos) <= laserRange() + lock.r) {
+    const toShip = _a.subVectors(origin, lock.pos).normalize();
+    hit = { item: lock, point: lock.pos.clone().addScaledVector(toShip, lock.r * 0.55 * (0.35 + 0.65 * lock.hp / lock.maxHp)), face: { normal: toShip.clone() } };
+  } else {
+    lock = null;
+    hit = field.raycast(ray, ship.pos, laserRange() + 60);
+    if (hit && hit.point.distanceTo(ship.pos) > laserRange()) hit = null;
+    if (firing && hit) lock = hit.item;
+  }
+  if (!firing) lock = null;
+  const inRange = !!hit;
+  mineTarget = hit ? hit.item : null;
+  sfx.laser(firing);
+  if (firing) {
+    const end = inRange ? hit.point : ray.ray.at(laserRange(), _b).clone();
+    const dir = _a.subVectors(end, origin), len = dir.length();
+    laser.visible = true; laser.position.copy(origin);
+    laser.quaternion.setFromUnitVectors(UP, dir.normalize());
+    laser.scale.set(1 + Math.sin(t * 60) * 0.25, len, 1 + Math.sin(t * 60) * 0.25);
+    if (inRange) {
+      const it = hit.item;
+      if (used() >= cap()) {
+        if (t - fullWarn > 3) { toast('Cargo hold full: sell at a station or build with it', 'warn'); fullWarn = t; }
+      } else {
+        const n = Math.min(field.mine(it, laserDps() * dt), cap() - used());
+        _c.set(ORES[it.type].color);
+        for (let i = 0; i < 3; i++) particles.emit(hit.point, _a.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(60).addScaledVector(hit.face ? hit.face.normal : UP, 20), _c.clone().multiplyScalar(3), 1.4, 0.4, 3);
+        if (n > 0) {
+          S.cargo[it.type] += n;
+          for (let i = 0; i < n * 3; i++) {
+            const v = _a.subVectors(ship.pos, hit.point).multiplyScalar(1.4).add(new THREE.Vector3().randomDirection().multiplyScalar(15));
+            particles.emit(hit.point, v, _c.clone().multiplyScalar(2.5), 2.2, 0.7, 0);
+          }
+          sfx.blip(700 + ORE_IDS.indexOf(it.type) * 90, 0.07, 'sine', 0.06);
+          refreshCargo(it.type);
+          if (it.dead) toast(`Asteroid cleared: ${ORES[it.type].name}`);
+        }
+      }
+    }
+  } else laser.visible = false;
+  // target readout
+  const tgt = $('target');
+  if (mineTarget && mode === 'flight') {
+    tgt.hidden = false;
+    $('tName').textContent = `${ORES[mineTarget.type].name} asteroid`;
+    $('tName').style.color = ORES[mineTarget.type].color;
+    $('tBar').style.width = (mineTarget.hp / mineTarget.maxHp * 100) + '%';
+    $('tBar').style.background = ORES[mineTarget.type].color;
+    $('tInfo').textContent = `${mineTarget.units - mineTarget.taken} units left · ${Math.round(hit.point.distanceTo(ship.pos))} m`;
+  } else tgt.hidden = true;
+}
+
+// ---------- flight ----------
+const _q = new THREE.Quaternion(), _e = new THREE.Euler(), FWD = new THREE.Vector3(), RIGHT = new THREE.Vector3(), UPV = new THREE.Vector3();
+const dz = v => Math.sign(v) * Math.max(0, (Math.abs(v) - 0.06) / 0.94);
+function updateFlight(dt, t) {
+  const k = c => keys.has(c) ? 1 : 0;
+  let yaw = 0, pitch = 0;
+  const steerMouse = mode === 'flight' && mouse.inside && !helpOpen;
+  if (steerMouse) { const k = mouse.lmb ? 0.35 : 1; yaw = -dz(mouse.nx) * 1.5 * k; pitch = dz(mouse.ny) * 1.2 * k; }
+  yaw += (k('ArrowLeft') - k('ArrowRight')) * 1.2;
+  pitch += (k('ArrowUp') - k('ArrowDown')) * 1.0;
+  const roll = (k('KeyQ') - k('KeyE')) * 1.8;
+  const active = mode === 'flight' || mode === 'build';
+  ship.ang.lerp(_a.set(pitch, yaw, roll).multiplyScalar(active ? 1 : 0), 1 - Math.exp(-5 * dt));
+  _q.setFromEuler(_e.set(ship.ang.x * dt, ship.ang.y * dt, ship.ang.z * dt));
+  ship.quat.multiply(_q).normalize();
+
+  FWD.set(0, 0, -1).applyQuaternion(ship.quat);
+  RIGHT.set(1, 0, 0).applyQuaternion(ship.quat);
+  UPV.set(0, 1, 0).applyQuaternion(ship.quat);
+  const boost = keys.has('ShiftLeft') || keys.has('ShiftRight');
+  const thr = active ? k('KeyW') - k('KeyS') : 0;
+  const str = active ? k('KeyD') - k('KeyA') : 0;
+  const lift = active ? k('Space') - k('KeyC') : 0;
+  const acc = 70 * (1 + 0.25 * S.up.engine) * (boost && thr > 0 ? 2.6 : 1) * (mode === 'build' ? 0.5 : 1);
+  ship.vel.addScaledVector(FWD, thr * acc * dt).addScaledVector(RIGHT, str * acc * 0.6 * dt).addScaledVector(UPV, lift * acc * 0.6 * dt);
+  ship.vel.multiplyScalar(Math.exp(-(mode === 'build' ? 2.5 : mode === 'docked' ? 8 : 0.55) * dt));
+  const vmax = maxSpeed() * (boost ? 2.4 : 1);
+  if (ship.vel.length() > vmax) ship.vel.setLength(THREE.MathUtils.lerp(ship.vel.length(), vmax, 1 - Math.exp(-3 * dt)));
+  ship.pos.addScaledVector(ship.vel, dt);
+  if (field.collide(ship.pos, 6, ship.vel) && t - (ship.lastHit || 0) > 0.4) { ship.lastHit = t; sfx.thud(); }
+  for (const p of planets) {
+    const d = ship.pos.distanceTo(p.position), min = p.r * 1.03 + 10;
+    if (d < min) { _a.subVectors(ship.pos, p.position).normalize(); ship.pos.copy(p.position).addScaledVector(_a, min); const vn = ship.vel.dot(_a); if (vn < 0) ship.vel.addScaledVector(_a, -vn * 1.5); }
+  }
+  ship.throttle = THREE.MathUtils.lerp(ship.throttle, Math.max(0, thr) * (boost ? 1.6 : 1) + 0.15, 1 - Math.exp(-6 * dt));
+  player.flames.forEach(f => { f.scale.set(1, 1, 0.2 + ship.throttle * 1.6 + Math.random() * 0.15); });
+  player.light.intensity = 3 + ship.throttle * 10;
+  sfx.engine(Math.min(1, ship.throttle), boost && thr > 0);
+  // exhaust particles
+  if (ship.throttle > 0.3) {
+    player.group.updateMatrixWorld();
+    for (const n of player.nozzles) {
+      const p = n.getWorldPosition(_b);
+      particles.emit(p, _a.copy(FWD).multiplyScalar(-40 - ship.throttle * 40).add(ship.vel).addScaledVector(new THREE.Vector3().randomDirection(), 4),
+        _c.setRGB(0.12, 0.3, 0.6), 0.7 + ship.throttle * 0.5, 0.3, 1.5);
+    }
+  }
+}
+
+// ---------- camera ----------
+const camQ = new THREE.Quaternion(), camOff = new THREE.Vector3(), tilt = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -0.15);
+let menuT = 0;
+function updateCamera(dt) {
+  if (mode === 'menu') {
+    menuT += dt * 0.06;
+    const c = ship.pos;
+    camera.position.set(c.x + Math.cos(menuT) * 34, c.y + 9, c.z + Math.sin(menuT) * 34);
+    camera.lookAt(c.x - 6, c.y + 2, c.z);
+    camera.fov = 55; camera.updateProjectionMatrix();
+    return;
+  }
+  camQ.slerp(ship.quat, 1 - Math.exp(-(cockpit ? 20 : 6) * dt));
+  camOff.set(0, cockpit ? 1.5 : 8, cockpit ? -2.5 : 26).applyQuaternion(camQ);
+  camera.position.copy(ship.pos).add(camOff);
+  camera.quaternion.copy(camQ);
+  if (!cockpit) camera.quaternion.multiply(tilt);
+  const targetFov = 65 + Math.min(20, Math.max(0, ship.vel.length() - maxSpeed()) * 0.08);
+  camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, 1 - Math.exp(-3 * dt));
+  camera.updateProjectionMatrix();
+  player.group.visible = !cockpit;
+}
+
+// ---------- save / load ----------
+function snapshot() {
+  return { ...S, blocks: build.serialize(), depleted: [...depleted], ship: { p: ship.pos.toArray(), q: ship.quat.toArray() } };
+}
+function save() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(snapshot())); } catch {} }
+function applySave(d) {
+  S = { ...fresh(), ...d };
+  S.cargo = { ...fresh().cargo, ...(d.cargo || {}) };
+  S.up = { ...fresh().up, ...(d.up || {}) };
+  S.contracts = d.contracts || {};
+  depleted.clear(); (d.depleted || []).forEach(x => depleted.add(x));
+  build.load(d.blocks && d.blocks.length ? d.blocks : starterOutpost(...OUTPOST_CELL));
+  if (d.ship) { ship.pos.fromArray(d.ship.p); ship.quat.fromArray(d.ship.q); }
+  else { ship.pos.copy(START); ship.quat.setFromEuler(new THREE.Euler(0, 0.15, 0)); }
+  camQ.copy(ship.quat); ship.vel.set(0, 0, 0);
+  if (field) field.chunks.forEach(ch => ch.meshes.forEach(m => { scene.remove(m); m.dispose(); }));
+  field = new AsteroidField(scene, depleted, [
+    ...stations.map(s => ({ pos: s.position, r: 520 })), { pos: OUTPOST, r: 260 }, { pos: START, r: 160 }]);
+  field.update(ship.pos);
+  refreshCargo();
+}
+function boot(data) {
+  let d = data && data.v ? data : null;
+  if (!d) { try { d = JSON.parse(localStorage.getItem(SAVE_KEY)); } catch {} }
+  applySave(d && d.v ? d : fresh());
+}
+const hot = window.claude?.hot;
+hot?.snapshot?.(() => snapshot());
+if (hot?.ready) hot.ready(d => boot(d)); else boot(hot?.data ?? {});
+setInterval(() => { if (mode !== 'menu') save(); }, 8000);
+addEventListener('beforeunload', save);
+
+$('launch').onclick = () => {
+  sfx.init();
+  $('start').hidden = true; $('hud').hidden = false;
+  setMode('flight');
+  toast('Mine the glowing rocks ahead, then dock at Haven Ring to sell', 'gold');
+};
+document.body.classList.add('menu');
+
+// ---------- loop ----------
+function resize() {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight);
+  particles.setScale(innerHeight * renderer.getPixelRatio(), camera.fov);
+}
+addEventListener('resize', resize); resize();
 
 const clock = new THREE.Clock();
-function tick() {
-  const t = clock.getElapsedTime();
-  let i = 0;
-  for (let x = 0; x < COUNT; x++) for (let z = 0; z < COUNT; z++) {
-    const px = (x - COUNT / 2) * 0.5, pz = (z - COUNT / 2) * 0.5;
-    const d = Math.hypot(px, pz);
-    const h = 0.2 + (Math.sin(d * 1.2 - t * 2.2) + 1) * 0.9 * Math.exp(-d * 0.08);
-    dummy.position.set(px, h / 2 - 1, pz);
-    dummy.scale.set(1, h, 1);
-    dummy.updateMatrix();
-    pillars.setMatrixAt(i, dummy.matrix);
-    pillars.setColorAt(i, color.setHSL(0.58 + h * 0.08, 0.8, 0.25 + h * 0.15));
-    i++;
+let t = 0;
+function frame() {
+  requestAnimationFrame(frame);
+  if (!S) return;
+  const dt = Math.min(clock.getDelta(), 0.05);
+  t += dt;
+  if (mode !== 'menu') updateFlight(dt, t);
+  player.group.updateMatrixWorld();
+  field.update(ship.pos);
+  updateCamera(dt);
+  camera.updateMatrixWorld();
+  if (mode === 'flight') updateMining(dt, t); else { laser.visible = false; sfx.laser(false); $('target').hidden = true; }
+  if (mode === 'build') updateBuild();
+  build.rebuild();
+  stations.forEach(s => s.update(t, dt));
+  planets.forEach(p => { p.body.rotation.y += dt * 0.004; });
+  for (const d of drones) {
+    d.t += d.speed * dt;
+    if (d.t >= 1) { d.from = d.to; newRoute(d); }
+    d.curve.getPoint(d.t, d.obj.position);
+    const tan = d.curve.getTangent(Math.min(d.t, 0.999), _b);
+    d.obj.quaternion.setFromUnitVectors(_a.set(0, 0, -1), tan);
   }
-  pillars.instanceMatrix.needsUpdate = true;
-  pillars.instanceColor.needsUpdate = true;
-
-  core.rotation.set(t * 0.3, t * 0.5, 0);
-  core.position.y = 2 + Math.sin(t * 1.5) * 0.3;
-  particles.rotation.y = t * 0.05;
-
-  controls.update();
+  particles.setScale(innerHeight * renderer.getPixelRatio(), camera.fov);
+  particles.update(dt);
+  dust.update(camera.position);
+  sky.position.copy(camera.position);
+  if (mode !== 'menu') {
+    $('speed').textContent = Math.round(ship.vel.length());
+    const c = $('cursor'); c.style.left = mouse.x + 'px'; c.style.top = mouse.y + 'px';
+    updateMarkers();
+    const { st, d } = nearestStation();
+    const pr = $('prompt');
+    if (mode === 'flight' && d < st.dockR) { pr.hidden = false; pr.textContent = `Press F to dock at ${st.name}`; }
+    else if (mode === 'build') { pr.hidden = false; pr.textContent = `Placing ${BLOCKS[selBlock].name} · wheel: distance ${placeDist} m`; }
+    else pr.hidden = true;
+  }
   composer.render();
-  requestAnimationFrame(tick);
 }
-tick();
-
-addEventListener('resize', () => {
-  camera.aspect = innerWidth / innerHeight;
-  camera.updateProjectionMatrix();
-  renderer.setSize(innerWidth, innerHeight);
-  composer.setSize(innerWidth, innerHeight);
-});
+frame();
+window.__game = { get field() { return field; }, camera, ship, get state() { return S; }, stations, get mode() { return mode; }, mouse, keys };
+}
