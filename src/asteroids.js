@@ -123,12 +123,34 @@ function enhanceRock(mat, look, name) {
 }
 for (const k in MAT) enhanceRock(MAT[k], ROCK_LOOK[k], k);
 quality.onChange(() => { for (const k in MAT) MAT[k].needsUpdate = true; });
+// [perf] Streaming field. Item generation is unchanged and deterministic (save ids `cx,cy,cz:i`).
+// Rendering uses one InstancedMesh per ore type for the whole field; visible chunks (frustum
+// test per chunk, done in scene.onBeforeRender) are packed into it, so the field costs at most
+// five draw calls. Missing chunks are generated within a per-frame time budget, nearest first,
+// with prefetch ahead of the ship's motion. Raycast has a sphere broad-phase and collide uses
+// a spatial hash.
+const GRID = 256, GRID_PAD = 12, GEN_BUDGET_MS = 1.5;
+const gkey = (x, y, z) => (x & 1023) | ((y & 1023) << 10) | ((z & 1023) << 20);
+const _frustum = new THREE.Frustum(), _pm = new THREE.Matrix4(), _sph = new THREE.Sphere(), _hit = new THREE.Vector3();
+const _probe = new THREE.Mesh(), _hits = [], _cands = [], _geoR = {};
+const geoR = t => _geoR[t] ??= (GEO[t].boundingSphere || (GEO[t].computeBoundingSphere(), GEO[t].boundingSphere)).center.length() + GEO[t].boundingSphere.radius;
 
 export class AsteroidField {
   constructor(scene, depleted, clearZones) {
     this.scene = scene; this.depleted = depleted; this.clear = clearZones;
     this.chunks = new Map(); this.last = '';
     this._m = new THREE.Matrix4(); this._s = new THREE.Vector3(); this._v = new THREE.Vector3();
+    this.inst = {}; this.dirty = true; this.cx = this.cy = this.cz = 0;
+    this.queue = []; this.grid = new Map();
+    this.prev = new THREE.Vector3(); this.prevT = 0; this.vel = new THREE.Vector3();
+    this._prevHook = scene.onBeforeRender;
+    this._hook = (r, sc, cam, rt) => { this._prevHook.call(sc, r, sc, cam, rt); this.cull(cam); };
+    scene.onBeforeRender = this._hook;
+  }
+  dispose() {
+    if (this.scene.onBeforeRender === this._hook) this.scene.onBeforeRender = this._prevHook;
+    for (const t in this.inst) { this.scene.remove(this.inst[t].mesh); this.inst[t].mesh.dispose(); }
+    this.inst = {}; this.chunks.clear(); this.grid.clear();
   }
   density(c) {
     const r = Math.hypot(c.x, c.z);
@@ -169,60 +191,205 @@ export class AsteroidField {
       it.hp = it.maxHp;
       (byType[type] ||= []).push(it);
     }
-    const meshes = [];
-    const col = new THREE.Color();
+    const ch = { key, cx, cy, cz, center, meshes: [], items: Object.values(byType).flat(), byType: {}, sphere: new THREE.Sphere(center.clone(), 0), vis: false, active: false };
     for (const type in byType) {
       const items = byType[type];
-      const mesh = new THREE.InstancedMesh(GEO[type], MAT[type], items.length);
+      const bt = { ch, items, n: items.length, mat: new Float32Array(items.length * 16), col: new Float32Array(items.length * 3), base: -1 };
+      ch.byType[type] = bt;
       items.forEach((it, idx) => {
-        it.mesh = mesh; it.inst = idx;
+        it.bt = bt; it.inst = idx;
         this.setMatrix(it);
-        mesh.setColorAt(idx, col.setScalar(it.shade));
+        bt.col[idx * 3] = bt.col[idx * 3 + 1] = bt.col[idx * 3 + 2] = it.shade;
       });
-      mesh.userData.items = items;
-      mesh.computeBoundingSphere();
-      this.scene.add(mesh);
-      meshes.push(mesh);
     }
-    return { key, center, meshes, items: Object.values(byType).flat() };
+    for (const it of ch.items) ch.sphere.radius = Math.max(ch.sphere.radius, it.pos.distanceTo(center) + Math.max(it.r, geoR(it.type) * it.s * Math.max(it.stretch.x, it.stretch.y, it.stretch.z)));
+    this.gridAdd(ch);
+    return ch;
   }
   setMatrix(it) {
     const k = it.dead ? 0 : it.s * (0.35 + 0.65 * it.hp / it.maxHp);
     this._s.copy(it.stretch).multiplyScalar(k);
     this._m.compose(it.pos, it.quat, this._s);
-    it.mesh.setMatrixAt(it.inst, this._m);
-    it.mesh.instanceMatrix.needsUpdate = true;
-  }
-  update(pos) {
-    const cx = Math.floor(pos.x / SIZE), cy = Math.floor(pos.y / SIZE), cz = Math.floor(pos.z / SIZE);
-    const k = `${cx},${cy},${cz}`;
-    if (k === this.last) return;
-    this.last = k;
-    const want = new Set();
-    for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) for (let z = -1; z <= 1; z++) {
-      const key = `${cx + x},${cy + y},${cz + z}`;
-      want.add(key);
-      if (!this.chunks.has(key)) this.chunks.set(key, this.gen(cx + x, cy + y, cz + z));
-    }
-    for (const [key, ch] of this.chunks) {
-      if (want.has(key)) continue;
-      ch.meshes.forEach(m => { this.scene.remove(m); m.dispose(); });
-      this.chunks.delete(key);
+    const bt = it.bt;
+    this._m.toArray(bt.mat, it.inst * 16);
+    if (bt.base >= 0) {
+      const m = this.inst[it.type].mesh, o = (bt.base + it.inst) * 16;
+      this._m.toArray(m.instanceMatrix.array, o);
+      m.instanceMatrix.addUpdateRange(o, 16); m.instanceMatrix.needsUpdate = true;
     }
   }
-  raycast(rc, from, range) {
-    let best = null;
-    for (const ch of this.chunks.values()) {
-      if (ch.center.distanceTo(from) > range + SIZE) continue;
-      for (const m of ch.meshes) {
-        for (const h of rc.intersectObject(m, false)) {
-          const it = m.userData.items[h.instanceId];
-          if (!it || it.dead) continue;
-          if (!best || h.distance < best.distance) best = { ...h, item: it };
-          break;
-        }
+  // ---- spatial hash for collide ----
+  gridAdd(ch) {
+    for (const it of ch.items) {
+      const R = it.r * 0.9 + GRID_PAD, p = it.pos;
+      const x0 = Math.floor((p.x - R) / GRID), x1 = Math.floor((p.x + R) / GRID), y0 = Math.floor((p.y - R) / GRID), y1 = Math.floor((p.y + R) / GRID);
+      const z0 = Math.floor((p.z - R) / GRID), z1 = Math.floor((p.z + R) / GRID);
+      for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) {
+        const k = gkey(x, y, z); let c = this.grid.get(k);
+        if (!c) this.grid.set(k, c = []);
+        c.push(it);
       }
     }
+  }
+  gridRemove(ch) {
+    const gone = new Set(ch.items);
+    for (const it of ch.items) {
+      const R = it.r * 0.9 + GRID_PAD, p = it.pos;
+      for (let x = Math.floor((p.x - R) / GRID); x <= Math.floor((p.x + R) / GRID); x++)
+        for (let y = Math.floor((p.y - R) / GRID); y <= Math.floor((p.y + R) / GRID); y++)
+          for (let z = Math.floor((p.z - R) / GRID); z <= Math.floor((p.z + R) / GRID); z++) {
+            const k = gkey(x, y, z), c = this.grid.get(k);
+            if (!c) continue;
+            let j = 0;
+            for (let i = 0; i < c.length; i++) if (!gone.has(c[i])) c[j++] = c[i];
+            c.length = j;
+            if (!j) this.grid.delete(k);
+          }
+    }
+  }
+  // ---- streaming ----
+  update(pos) {
+    const now = performance.now();
+    if (this.prevT) {
+      const dt = (now - this.prevT) / 1000;
+      if (dt > 0.001) this.vel.subVectors(pos, this.prev).divideScalar(dt).clampLength(0, 2500);
+    }
+    this.prev.copy(pos); this.prevT = now;
+    const cx = Math.floor(pos.x / SIZE), cy = Math.floor(pos.y / SIZE), cz = Math.floor(pos.z / SIZE);
+    const k = `${cx},${cy},${cz}`;
+    const first = this.chunks.size === 0;
+    if (k !== this.last) {
+      this.last = k; this.cx = cx; this.cy = cy; this.cz = cz;
+      for (const ch of this.chunks.values()) {
+        const a = Math.abs(ch.cx - cx) <= 1 && Math.abs(ch.cy - cy) <= 1 && Math.abs(ch.cz - cz) <= 1;
+        if (a !== ch.active) { ch.active = a; this.dirty = true; }
+        // keep a margin of one chunk so turning back does not regenerate
+        if (Math.max(Math.abs(ch.cx - cx), Math.abs(ch.cy - cy), Math.abs(ch.cz - cz)) > 2) this.unload(ch);
+      }
+      this.plan = true;
+    }
+    // prefetch the neighbourhood we will be in ~2 s from now
+    const ax = Math.floor((pos.x + this.vel.x * 2) / SIZE), ay = Math.floor((pos.y + this.vel.y * 2) / SIZE), az = Math.floor((pos.z + this.vel.z * 2) / SIZE);
+    const ak = ax * 73856093 ^ ay * 19349663 ^ az * 83492791;
+    if (ak !== this.ahead) { this.ahead = ak; this.ax = ax; this.ay = ay; this.az = az; this.plan = true; }
+    if (this.plan) this.replan(pos);
+    if (first) { while (this.queue.length) this.genNext(); return; }
+    // the ship's own chunk is always generated at once; the rest share a time budget
+    if (!this.chunks.has(k)) this.genAt(cx, cy, cz);
+    const t0 = performance.now();
+    while (this.queue.length && performance.now() - t0 < GEN_BUDGET_MS) this.genNext();
+  }
+  replan(pos) {
+    this.plan = false;
+    const q = [];
+    const add = (x, y, z, pri) => {
+      const key = `${x},${y},${z}`;
+      if (this.chunks.has(key)) return;
+      const dx = (x + 0.5) * SIZE - pos.x, dy = (y + 0.5) * SIZE - pos.y, dz = (z + 0.5) * SIZE - pos.z;
+      q.push({ x, y, z, key, d: pri + Math.hypot(dx, dy, dz) });
+    };
+    for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) for (let z = -1; z <= 1; z++) add(this.cx + x, this.cy + y, this.cz + z, 0);
+    if (this.ax !== this.cx || this.ay !== this.cy || this.az !== this.cz)
+      for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) for (let z = -1; z <= 1; z++) {
+        const X = this.ax + x, Y = this.ay + y, Z = this.az + z;
+        if (Math.max(Math.abs(X - this.cx), Math.abs(Y - this.cy), Math.abs(Z - this.cz)) <= 2) add(X, Y, Z, 1e6);
+      }
+    const seen = new Set();
+    this.queue = q.filter(e => !seen.has(e.key) && seen.add(e.key)).sort((a, b) => b.d - a.d); // pop() takes the nearest
+  }
+  genNext() {
+    const e = this.queue.pop();
+    if (!this.chunks.has(e.key)) this.genAt(e.x, e.y, e.z);
+  }
+  genAt(x, y, z) {
+    const ch = this.gen(x, y, z);
+    ch.active = Math.abs(x - this.cx) <= 1 && Math.abs(y - this.cy) <= 1 && Math.abs(z - this.cz) <= 1;
+    this.chunks.set(ch.key, ch);
+    if (ch.active) this.dirty = true;
+    return ch;
+  }
+  unload(ch) {
+    this.gridRemove(ch);
+    this.chunks.delete(ch.key);
+    if (ch.vis) this.dirty = true;
+  }
+  // ---- rendering ----
+  cull(camera) {
+    _frustum.setFromProjectionMatrix(_pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    for (const ch of this.chunks.values()) {
+      const v = ch.active && ch.items.length > 0 && _frustum.intersectsSphere(ch.sphere);
+      if (v !== ch.vis) { ch.vis = v; this.dirty = true; }
+    }
+    if (this.dirty) this.layout();
+  }
+  mesh(type, need) {
+    let e = this.inst[type];
+    if (e && e.cap >= need) return e.mesh;
+    let cap = e ? e.cap : 256;
+    while (cap < need) cap *= 2;
+    if (e) { this.scene.remove(e.mesh); e.mesh.dispose(); }
+    const m = new THREE.InstancedMesh(GEO[type], MAT[type], cap);
+    m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3).setUsage(THREE.DynamicDrawUsage);
+    m.frustumCulled = false; m.count = 0;
+    this.scene.add(m);
+    this.inst[type] = { mesh: m, cap };
+    return m;
+  }
+  layout() {
+    this.dirty = false;
+    const counts = {};
+    for (const ch of this.chunks.values()) for (const t in ch.byType) {
+      const bt = ch.byType[t];
+      bt.base = -1;
+      if (ch.vis) counts[t] = (counts[t] || 0) + bt.n;
+    }
+    for (const t in counts) this.mesh(t, counts[t]);
+    for (const t in this.inst) {
+      const m = this.inst[t].mesh, ma = m.instanceMatrix.array, ca = m.instanceColor.array;
+      let n = 0;
+      for (const ch of this.chunks.values()) {
+        const bt = ch.vis && ch.byType[t];
+        if (!bt) continue;
+        bt.base = n; ma.set(bt.mat, n * 16); ca.set(bt.col, n * 3); n += bt.n;
+      }
+      m.count = n; m.visible = n > 0;
+      m.instanceMatrix.clearUpdateRanges(); m.instanceColor.clearUpdateRanges();
+      if (n) {
+        m.instanceMatrix.addUpdateRange(0, n * 16); m.instanceMatrix.needsUpdate = true;
+        m.instanceColor.addUpdateRange(0, n * 3); m.instanceColor.needsUpdate = true;
+      }
+    }
+  }
+  // ---- queries ----
+  raycast(rc, from, range) {
+    const ray = rc.ray, far = rc.far;
+    _cands.length = 0;
+    for (const ch of this.chunks.values()) {
+      if (!ch.active || ch.center.distanceTo(from) > range + SIZE) continue;
+      if (!ray.intersectsSphere(ch.sphere)) continue;
+      for (const it of ch.items) {
+        if (it.dead) continue;
+        // bounds the instance exactly as rendered: geometry radius x current scale
+        _sph.center.copy(it.pos); _sph.radius = geoR(it.type) * it.s * (0.35 + 0.65 * it.hp / it.maxHp) * Math.max(it.stretch.x, it.stretch.y, it.stretch.z);
+        if (!ray.intersectSphere(_sph, _hit)) continue;
+        const d = ray.origin.distanceTo(it.pos) <= _sph.radius ? 0 : _hit.distanceTo(ray.origin);
+        if (d > far) continue;
+        it._rd = d; _cands.push(it);
+      }
+    }
+    if (!_cands.length) return null;
+    _cands.sort((a, b) => a._rd - b._rd);
+    let best = null;
+    for (const it of _cands) {
+      if (best && it._rd > best.distance) break;
+      _probe.geometry = GEO[it.type]; _probe.material = MAT[it.type];
+      _probe.matrixWorld.fromArray(it.bt.mat, it.inst * 16);
+      _hits.length = 0;
+      _probe.raycast(rc, _hits);
+      for (const h of _hits) if (!best || h.distance < best.distance) best = { distance: h.distance, point: h.point, face: h.face, uv: h.uv, item: it };
+    }
+    _cands.length = 0;
     return best;
   }
   // Damage an asteroid; returns how many ore units came loose.
@@ -237,22 +404,29 @@ export class AsteroidField {
   }
   collide(pos, r, vel) {
     let hit = false;
+    if (r <= GRID_PAD) {
+      const list = this.grid.get(gkey(Math.floor(pos.x / GRID), Math.floor(pos.y / GRID), Math.floor(pos.z / GRID)));
+      if (list) for (let i = 0; i < list.length; i++) hit = this.push(list[i], pos, r, vel) || hit;
+      return hit;
+    }
     for (const ch of this.chunks.values()) {
-      if (ch.center.distanceTo(pos) > SIZE * 1.3) continue;
-      for (const it of ch.items) {
-        if (it.dead) continue;
-        const v = this._v.subVectors(pos, it.pos);
-        const min = it.r * (0.4 + 0.5 * it.hp / it.maxHp) + r;
-        const d = v.length();
-        if (d < min && d > 0.001) {
-          v.divideScalar(d);
-          pos.addScaledVector(v, min - d);
-          const vn = vel.dot(v);
-          if (vn < 0) vel.addScaledVector(v, -vn * 1.6);
-          hit = true;
-        }
-      }
+      if (!ch.active || ch.center.distanceTo(pos) > SIZE * 1.3) continue;
+      for (const it of ch.items) hit = this.push(it, pos, r, vel) || hit;
     }
     return hit;
+  }
+  push(it, pos, r, vel) {
+    if (it.dead || !it.bt.ch.active) return false;
+    const v = this._v.subVectors(pos, it.pos);
+    const min = it.r * (0.4 + 0.5 * it.hp / it.maxHp) + r;
+    const d = v.length();
+    if (d < min && d > 0.001) {
+      v.divideScalar(d);
+      pos.addScaledVector(v, min - d);
+      const vn = vel.dot(v);
+      if (vn < 0) vel.addScaledVector(v, -vn * 1.6);
+      return true;
+    }
+    return false;
   }
 }

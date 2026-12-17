@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { panelTexture, windowTexture, solarTexture, repeat } from './textures.js';
+import { mergeStatic, instanceBlinkers } from './merge.js'; // [perf]
 
 const PANEL = panelTexture(5), WIN = windowTexture(6), SOLAR = solarTexture();
 const hull = (rx = 1, ry = 1, tint = '#c9d0d8', glow = 1.8) => new THREE.MeshStandardMaterial({
@@ -178,6 +179,7 @@ export const STATION_DEFS = [
 export function createStations(scene) {
   return STATION_DEFS.map(def => {
     const { g, spin, blink } = def.make();
+    instanceBlinkers(blink); mergeStatic(g, spin.map(s => s.obj), blink.map(b => b.mesh)); // [perf] fewer draw calls, same look
     g.position.fromArray(def.pos);
     scene.add(g);
     const st = { ...def, group: g, position: g.position, dockR: 380 };

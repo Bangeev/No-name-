@@ -28,7 +28,7 @@ export class BuildSystem {
     const geo = new THREE.BoxGeometry(CELL, CELL, CELL);
     for (const id in MATS) {
       const m = new THREE.InstancedMesh(geo, MATS[id], 6000);
-      m.count = 0; m.userData.keys = []; m.frustumCulled = false;
+      m.count = 0; m.userData.keys = []; // [perf] frustum culled: rebuild() clears the bounds so they are recomputed
       scene.add(m); this.meshes[id] = m;
     }
     this.ghost = new THREE.Group();
@@ -60,6 +60,7 @@ export class BuildSystem {
       const m = this.meshes[id];
       m.instanceMatrix.needsUpdate = true;
       m.boundingSphere = null; m.boundingBox = null;
+      m.visible = m.count > 0; // [perf] skip empty block types (no draw call)
     }
   }
   raycast(rc, maxDist) {

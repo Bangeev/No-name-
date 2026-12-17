@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ORE_IDS } from './asteroids.js';
 import { fx } from './fx.js';
+import { mergeStatic } from './merge.js'; // [perf]
 
 // Pirate raiders: small wings that hunt the player outside station safe zones.
 const glow = (c, k) => new THREE.MeshBasicMaterial({ color: new THREE.Color(c).multiplyScalar(k) });
@@ -53,7 +54,13 @@ const BOLT_DMG = 8;
 const MAX_HP = 55;
 const UP = new THREE.Vector3(0, 1, 0), Z = new THREE.Vector3(0, 0, 1);
 
+// [perf] built and merged once (one draw per material), then cloned: clones share geometry
+let raiderTemplate = null;
 function createRaider() {
+  if (!raiderTemplate) { raiderTemplate = buildRaider(); mergeStatic(raiderTemplate); }
+  return raiderTemplate.clone();
+}
+function buildRaider() {
   const g = new THREE.Group();
   for (const k in RAIDER) g.add(new THREE.Mesh(RAIDER[k], MAT[k]));
   const root = new THREE.Group();
@@ -204,10 +211,10 @@ export class Pirates {
     for (const p of this.list) {
       if (p.pos.distanceTo(from) > range + RADIUS) continue;
       this._sphere.set(p.pos, RADIUS);
-      const pt = ray.ray.intersectSphere(this._sphere, new THREE.Vector3());
+      const pt = ray.ray.intersectSphere(this._sphere, this._hit || (this._hit = new THREE.Vector3())); // [perf] no per-frame alloc
       if (!pt) continue;
       const d = pt.distanceTo(ray.ray.origin);
-      if (!best || d < best.distance) best = { pirate: p, point: pt, distance: d };
+      if (!best || d < best.distance) best = { pirate: p, point: pt.clone(), distance: d };
     }
     return best;
   }

@@ -25,6 +25,8 @@ npm run build    # static build in dist/, ready to host anywhere
 | V | Chase or cockpit camera |
 | H / M | Controls and settings / mute |
 | Esc | Pause menu (leaves build mode or the station first) |
+| H / M | Controls (with the graphics setting) / mute |
+| ` (backquote) | Performance overlay: frame rate, frame time, draw calls |
 
 ## Code map
 | File | What it does |
@@ -53,6 +55,10 @@ npm run build    # static build in dist/, ready to host anywhere
 - **Scanner:** a tilted disc around your ship. Forward is up. Each contact stands on a stalk that shows how far above or below your plane it is. Red triangles are hostile, squares are stations, diamonds are loot and wrecks. The scale is compressed, so near contacts get more room. The outer ring is 4 km.
 - **Sound settings:** open the controls card (H, or Esc then Controls & settings) for master, music, effects and interface volume. Settings save in this browser.
 - Motion is reduced when your system asks for reduced motion.
+| `src/audio.js` | Synthesized engine, laser and ambient sound |
+| `src/quality.js` | Graphics tiers (low to ultra), automatic choice from device and GPU |
+| `src/perf.js` | Frame timing, dynamic resolution, automatic tier drop, performance overlay, graphics setting |
+| `src/merge.js` | Merges static meshes per material and instances blinking lights, to cut draw calls |
 
 ## Raiders
 Each station keeps a 1 km safe zone. Beyond it, raider wings spawn, and they get bigger the farther you are from Haven Ring. Your shield recharges after a few seconds out of fire. Docking repairs your hull. If your ship is destroyed you lose your cargo and respawn near Haven Ring. Buy the Shields upgrade at any station.

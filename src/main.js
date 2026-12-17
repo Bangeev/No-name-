@@ -18,6 +18,9 @@ import { touch, initTouch } from './touch.js'; // [mobile]
 import { hud } from './ui/hud.js'; // [ui]
 import { materialIcon } from './ui/icons.js'; // [ui]
 import { initMenus } from './ui/menus.js'; // [ui]
+import { mergeStatic } from './merge.js'; // [perf]
+import { quality } from './quality.js'; // [perf]
+import { Perf, graphicsSetting } from './perf.js'; // [perf]
 
 {
 const $ = id => document.getElementById(id);
@@ -38,10 +41,14 @@ const upCost = (k, lvl) => Math.round(UPGRADES[k].base * Math.pow(lvl + 1, 1.6) 
 
 // ---------- renderer & scene ----------
 const canvas = $('c');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
+// [perf] antialias off: the scene renders into the composer's targets, which have no MSAA, so context
+// MSAA only multisampled the final full-screen copy (same image, extra memory and bandwidth).
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+quality.detect(renderer); // [perf] refine the automatic tier with the GPU name
+renderer.setPixelRatio(Math.min(devicePixelRatio, quality.maxPixelRatio)); // [perf] tier cap; dynamic resolution scales below it
 renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.info.autoReset = false; // [perf] reset once per frame in frame()
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(65, innerWidth / innerHeight, 1, 40000);
 scene.add(new THREE.HemisphereLight(0x6f80b8, 0x2a1820, 0.9));
@@ -80,7 +87,7 @@ const ship = { pos: player.group.position, quat: player.group.quaternion, vel: n
 
 const drones = [];
 for (let i = 0; i < 12; i++) {
-  const obj = createDrone(i); scene.add(obj);
+  const obj = createDrone(i); mergeStatic(obj); scene.add(obj); // [perf] mergeStatic: 3 draws per drone instead of 7
   const d = { obj, from: stations[i % 4] };
   newRoute(d); d.t = Math.random();
   drones.push(d);
@@ -173,10 +180,16 @@ const pirateMarkers = Array.from({ length: 4 }, () => {
   return { el, pos: null };
 });
 const _v = new THREE.Vector3();
+// [perf] HUD writes only on change; markers move with a composited transform, not left/top.
+const setText = (el, s) => { if (el._txt !== s) { el._txt = s; el.textContent = s; } };
+const setStyle = (el, k, v) => { const c = el._css || (el._css = {}); if (c[k] !== v) { c[k] = v; el.style[k] = v; } };
+const setHidden = (el, h) => { if (el.hidden !== h) el.hidden = h; };
+const allMarkers = [...markers, ...pirateMarkers];
+allMarkers.forEach(m => { m.el.style.left = m.el.style.top = '0'; m.span = m.el.querySelector('span'); });
 function updateMarkers() {
-  pirateMarkers.forEach((m, i) => { const p = pirates.list[i]; m.pos = p ? p.pos : null; m.el.hidden = !p; });
+  pirateMarkers.forEach((m, i) => { const p = pirates.list[i]; m.pos = p ? p.pos : null; setHidden(m.el, !p); });
   const W = innerWidth, H = innerHeight;
-  for (const m of [...markers, ...pirateMarkers]) {
+  for (const m of allMarkers) {
     if (!m.pos) continue;
     _v.copy(m.pos).project(camera);
     let x = _v.x, y = _v.y;
@@ -185,11 +198,10 @@ function updateMarkers() {
     const yl = y > 0 ? 0.62 : 0.8;
     const off = behind || Math.abs(x) > 0.9 || Math.abs(y) > yl;
     if (off) { const k = Math.max(Math.abs(x) / 0.9, Math.abs(y) / yl, 0.0001); x /= k; y /= k; }
-    m.el.style.transform = `translate3d(${Math.round((x * 0.5 + 0.5) * W)}px,${Math.round((-y * 0.5 + 0.5) * H)}px,0) translate(-50%,-50%)`; // [ui] transform, no layout
+    setStyle(m.el, 'transform', `translate3d(${((x * 0.5 + 0.5) * W).toFixed(1)}px,${((-y * 0.5 + 0.5) * H).toFixed(1)}px,0) translate(-50%,-50%)`);
     if (m.off !== off) { m.off = off; m.el.classList.toggle('off', off); }
     const d = m.pos.distanceTo(ship.pos);
-    const dt = d > 1000 ? (d / 1000).toFixed(1) + ' km' : Math.round(d) + ' m';
-    if (m.dt !== dt) { m.dt = dt; (m.span ||= m.el.querySelector('span')).textContent = dt; } // [ui] write on change
+    setText(m.span, d > 1000 ? (d / 1000).toFixed(1) + ' km' : Math.round(d) + ' m');
   }
 }
 
@@ -244,7 +256,7 @@ function setMode(m) {
   if (m !== 'flight') ui.pause(false); // [ui]
   $('hotbar').hidden = m !== 'build';
   $('cursor').classList.toggle('build', m === 'build');
-  $('modeText').textContent = m === 'build' ? 'Build mode' : m === 'docked' ? 'Docked' : 'Flight';
+  $('modeText').textContent = m === 'build' ? 'Build mode' : m === 'docked' ? 'Docked' : 'Flight'; $('modeText')._mt = null; // [perf] reset the frame loop's cache
   if (m !== 'build') build.showGhost(null);
   mouse.lmb = false;
   document.body.classList.toggle('menu', m === 'docked' || m === 'menu' || helpOpen);
@@ -401,12 +413,13 @@ laser.visible = false; scene.add(laser);
 laserMat.visible = laserCore.visible = false; // [gfx] the beam is drawn by fx.js
 let mineTarget = null, fullWarn = 0, lock = null;
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Color(), UP = new THREE.Vector3(0, 1, 0);
+const _origin = new THREE.Vector3(), _rd = new THREE.Vector3(), _c2 = new THREE.Color(), lockHit = { item: null, point: new THREE.Vector3(), face: { normal: new THREE.Vector3() } }; // [perf] reused temporaries
 function updateMining(dt, t) {
   ndc.set(mouse.nx, mouse.ny);
   ray.setFromCamera(ndc, camera);
   ray.far = laserRange() + 60;
   const firing = mouse.lmb && mode === 'flight';
-  const origin = player.laserOrigin.clone().applyMatrix4(player.group.matrixWorld);
+  const origin = _origin.copy(player.laserOrigin).applyMatrix4(player.group.matrixWorld);
   let hit = null;
   // Raiders in the crosshair take priority over rocks.
   const ph = pirates.raycast(ray, ship.pos, laserRange());
@@ -415,7 +428,8 @@ function updateMining(dt, t) {
   if (ph) hit = null;
   else if (firing && lock && !lock.dead && lock.pos.distanceTo(ship.pos) <= laserRange() + lock.r) {
     const toShip = _a.subVectors(origin, lock.pos).normalize();
-    hit = { item: lock, point: lock.pos.clone().addScaledVector(toShip, lock.r * 0.55 * (0.35 + 0.65 * lock.hp / lock.maxHp)), face: { normal: toShip.clone() } };
+    lockHit.item = lock; lockHit.point.copy(lock.pos).addScaledVector(toShip, lock.r * 0.55 * (0.35 + 0.65 * lock.hp / lock.maxHp)); lockHit.face.normal.copy(toShip);
+    hit = lockHit;
   } else {
     lock = null;
     hit = field.raycast(ray, ship.pos, laserRange() + 60);
@@ -427,7 +441,7 @@ function updateMining(dt, t) {
   mineTarget = hit ? hit.item : null;
   sfx.laser(firing);
   if (firing) {
-    const end = ph ? ph.point : inRange ? hit.point : ray.ray.at(laserRange(), _b).clone();
+    const end = ph ? ph.point : inRange ? hit.point : ray.ray.at(laserRange(), _b);
     const dir = _a.subVectors(end, origin), len = dir.length();
     laser.visible = true; laser.position.copy(origin);
     laser.quaternion.setFromUnitVectors(UP, dir.normalize());
@@ -448,12 +462,12 @@ function updateMining(dt, t) {
         const n = Math.min(field.mine(it, laserDps() * dt), cap() - used());
         net.mined(it); // [net]
         _c.set(ORES[it.type].color);
-        for (let i = 0; i < 3; i++) particles.emit(hit.point, _a.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(60).addScaledVector(hit.face ? hit.face.normal : UP, 20), _c.clone().multiplyScalar(3), 1.4, 0.4, 3);
+        for (let i = 0; i < 3; i++) particles.emit(hit.point, _a.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(60).addScaledVector(hit.face ? hit.face.normal : UP, 20), _c2.copy(_c).multiplyScalar(3), 1.4, 0.4, 3);
         if (n > 0) {
           S.cargo[it.type] += n;
           for (let i = 0; i < n * 3; i++) {
-            const v = _a.subVectors(ship.pos, hit.point).multiplyScalar(1.4).add(new THREE.Vector3().randomDirection().multiplyScalar(15));
-            particles.emit(hit.point, v, _c.clone().multiplyScalar(2.5), 2.2, 0.7, 0);
+            const v = _a.subVectors(ship.pos, hit.point).multiplyScalar(1.4).add(_rd.randomDirection().multiplyScalar(15));
+            particles.emit(hit.point, v, _c2.copy(_c).multiplyScalar(2.5), 2.2, 0.7, 0);
           }
           sfx.blip(700 + ORE_IDS.indexOf(it.type) * 90, 0.07, 'sine', 0.06);
           refreshCargo(it.type);
@@ -561,7 +575,7 @@ function updateFlight(dt, t) {
     player.group.updateMatrixWorld();
     for (const n of player.nozzles) {
       const p = n.getWorldPosition(_b);
-      particles.emit(p, _a.copy(FWD).multiplyScalar(-40 - ship.throttle * 40).add(ship.vel).addScaledVector(new THREE.Vector3().randomDirection(), 4),
+      particles.emit(p, _a.copy(FWD).multiplyScalar(-40 - ship.throttle * 40).add(ship.vel).addScaledVector(_rd.randomDirection(), 4), // [perf] _rd: no alloc
         _c.setRGB(0.12, 0.3, 0.6), 0.7 + ship.throttle * 0.5, 0.3, 1.5);
     }
   }
@@ -621,7 +635,7 @@ function applySave(d) {
   applyBlueprint(); // [shipyard] old saves without a blueprint get the starter ship
   S.hull = THREE.MathUtils.clamp(+S.hull || hullMax(), 1, hullMax()); ship.shield = shieldMax(); lastVit = '';
   pirates.clear();
-  if (field) field.chunks.forEach(ch => ch.meshes.forEach(m => { scene.remove(m); m.dispose(); }));
+  if (field) field.dispose(); // [perf] the field owns shared per-type meshes
   field = new AsteroidField(scene, depleted, [
     ...stations.map(s => ({ pos: s.position, r: 520 })), { pos: OUTPOST, r: 260 }, { pos: START, r: 160 }]);
   field.update(ship.pos);
@@ -656,12 +670,26 @@ function resize() {
 }
 addEventListener('resize', resize); resize();
 
+// [perf] Transparent double-sided materials render in two passes and force a program lookup (with
+// allocations) on each pass every frame. For additive or flat (ring) meshes one pass looks the same.
+scene.traverse(o => {
+  const m = o.material;
+  if (m && !Array.isArray(m) && m.transparent && m.side === THREE.DoubleSide && (m.blending === THREE.AdditiveBlending || o.geometry?.type === 'RingGeometry')) m.forceSinglePass = true;
+});
+// [perf] frame timing, dynamic resolution, tier downgrade, overlay (backquote) and the graphics setting
+const perf = new Perf(renderer, pr => renderer.setPixelRatio(pr)); // post.js picks up the new ratio on its next frame
+perf.THREE = THREE; // for test scripts
+quality.onChange(() => perf.tierChanged());
+graphicsSetting($('help').querySelector('.card'));
+const _t1 = new THREE.Vector3(), _t2 = new THREE.Vector3();
+const curveTangent = (c, t, out) => out.subVectors(c.getPoint(Math.min(1, t + 0.0001), _t2), c.getPoint(Math.max(0, t - 0.0001), _t1)).normalize(); // [perf] same as Curve.getTangent, no alloc
 const clock = new THREE.Clock();
 let lastSpeed = ''; const radarList = []; // [ui]
 let t = 0;
 function frame() {
   requestAnimationFrame(frame);
   if (!S) return;
+  const pf0 = performance.now(); // [perf]
   const dt = Math.min(clock.getDelta(), 0.05);
   if (ui.paused && net.role === 'solo') { composer.render(); return; } // [ui] solo pause freezes the sector
   t += dt;
@@ -678,7 +706,7 @@ function frame() {
     refreshVitals();
     if (dmgT > 0 && (dmgT -= dt) <= 0) $('dmg').style.opacity = 0;
     const mt = mode === 'flight' ? `Flight · <span class="${safe ? 'safe' : 'hostile'}">${safe ? 'Safe zone' : 'Hostile space'}</span>` : mode === 'build' ? 'Build mode' : 'Docked';
-    if ($('modeText').innerHTML !== mt) $('modeText').innerHTML = mt;
+    const mte = $('modeText'); if (mte._mt !== mt) { mte._mt = mt; mte.innerHTML = mt; } // [perf] no innerHTML read per frame
   }
   player.group.updateMatrixWorld();
   field.update(ship.pos);
@@ -694,7 +722,7 @@ function frame() {
     d.t += d.speed * dt;
     if (d.t >= 1) { d.from = d.to; newRoute(d); }
     d.curve.getPoint(d.t, d.obj.position);
-    const tan = d.curve.getTangent(Math.min(d.t, 0.999), _b);
+    const tan = curveTangent(d.curve, Math.min(d.t, 0.999), _b); // [perf] Curve.getTangent allocates
     d.obj.quaternion.setFromUnitVectors(_a.set(0, 0, -1), tan);
   }
   particles.setScale(innerHeight * renderer.getPixelRatio(), camera.fov);
@@ -702,8 +730,8 @@ function frame() {
   dust.update(camera.position);
   sky.position.copy(camera.position);
   if (mode !== 'menu') {
-    const sp = String(Math.round(ship.vel.length())); if (sp !== lastSpeed) { lastSpeed = sp; $('speed').textContent = sp; } // [ui] write on change
-    $('cursor').style.transform = `translate3d(${mouse.x}px,${mouse.y}px,0)`; // [ui]
+    setText($('speed'), String(Math.round(ship.vel.length()))); // [perf] HUD writes only on change
+    setStyle($('cursor'), 'transform', `translate3d(${mouse.x}px,${mouse.y}px,0)`);
     updateMarkers();
     // [ui] default scanner feed (stations, outpost, raiders): drop these lines once another system calls hud.radar
     radarList.length = 0;
@@ -719,7 +747,10 @@ function frame() {
   }
   net.update(dt, t); // [net]
   fx.update(dt, camera, mode === 'flight' ? THREE.MathUtils.clamp((ship.vel.length() - maxSpeed()) / (maxSpeed() * 0.8), 0, 1) : 0); // [gfx]
+  const pf1 = performance.now(); // [perf]
+  renderer.info.reset(); // [perf] count draw calls across all composer passes
   composer.render();
+  perf.frame(pf1 - pf0, performance.now() - pf1, pf0); // [perf]
 }
 frame();
 window.__game = { yard, player, get shipStats() { return fin(); }, pirates, get field() { return field; }, camera, ship, get state() { return S; }, stations, get mode() { return mode; }, mouse, keys };
@@ -727,4 +758,5 @@ Object.assign(window.__game, { renderer, scene, post: composer, fx, net }); // [
 // [mobile] touch controls hook into the same keys/mouse input and a few game actions
 initTouch({ keys, mouse, camera, ship, pirates, sfx, save, placeBlock, removeBlock, nearestStation, laserRange, field: () => field, mode: () => mode, placeDist: () => placeDist });
 Object.assign(window.__game, { sfx, hud, ui }); // [ui]
+Object.assign(window.__game, { perf, quality }); // [perf]
 }
