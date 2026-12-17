@@ -18,6 +18,7 @@ const HTML = `
 <div class="stick" id="stL"><i></i></div>
 <div class="stick" id="stR"><i></i></div>
 <div class="tb round" id="tFire" data-hold="fire" data-steer><b>Fire</b></div>
+<div class="tb round sm" id="tAlt" data-hold="fire2" data-steer><b>Mine</b></div>
 <div class="tb round sm" id="tBoost" data-hold="ShiftLeft"><b>Boost</b></div>
 <div class="tb sq" id="tRollL" data-hold="KeyQ" aria-label="Roll left"><svg viewBox="0 0 24 24"><path d="M8 5 3 9l5 4M3.5 9H14a6 6 0 0 1 0 12h-3"/></svg></div>
 <div class="tb sq" id="tRollR" data-hold="KeyE" aria-label="Roll right"><svg viewBox="0 0 24 24"><path d="m16 5 5 4-5 4M20.5 9H10a6 6 0 0 0 0 12h3"/></svg></div>
@@ -48,7 +49,7 @@ const TOUCH_KEYS = [
 export function initTouch(api) {
   const { keys, mouse, camera, ship, pirates, sfx } = api;
   const $ = id => document.getElementById(id);
-  let ui = null, fire = false, removeMode = false, desktopKeys = null;
+  let ui = null, fire = false, fire2 = false, removeMode = false, desktopKeys = null;
   const sticks = {};
   const _v = new THREE.Vector3(), aim = new THREE.Vector2(), aimGoal = new THREE.Vector2();
   let aimTarget = null;
@@ -66,7 +67,7 @@ export function initTouch(api) {
 
   // Pause cleanly when the tab or app goes to the background.
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) { keys.clear(); mouse.lmb = false; release(); sfx.laser?.(false); sfx.ctx?.suspend?.(); if (api.mode() !== 'menu') api.save(); }
+    if (document.hidden) { keys.clear(); mouse.lmb = mouse.rmb = false; release(); sfx.laser?.(false); sfx.ctx?.suspend?.(); if (api.mode() !== 'menu') api.save(); }
     else if (api.mode() !== 'menu') sfx.init();
   });
 
@@ -114,7 +115,7 @@ export function initTouch(api) {
         b.setPointerCapture?.(e.pointerId);
         b.classList.add('on'); sfx.init();
         const h = b.dataset.hold, t = b.dataset.tap;
-        if (h === 'fire') fire = true; else if (h) keys.add(h);
+        if (h === 'fire') fire = true; else if (h === 'fire2') fire2 = true; else if (h) keys.add(h);
         if (t) tapKey(t);
         // Fire doubles as a steer stick, so one thumb can aim and shoot while the other thrusts.
         if (b.dataset.steer !== undefined && sticks.stR.id === null) startStick(sticks.stR, e, false);
@@ -124,7 +125,7 @@ export function initTouch(api) {
         if (sticks.stR.id === e.pointerId) endStick(sticks.stR);
         b.classList.remove('on');
         const h = b.dataset.hold;
-        if (h === 'fire') fire = false; else if (h) keys.delete(h);
+        if (h === 'fire') fire = false; else if (h === 'fire2') fire2 = false; else if (h) keys.delete(h);
       };
       b.addEventListener('pointerup', off); b.addEventListener('pointercancel', off); b.addEventListener('lostpointercapture', off);
     });
@@ -170,9 +171,9 @@ export function initTouch(api) {
     s.knob.style.transform = '';
   }
   function release() {
-    fire = false;
+    fire = fire2 = false;
     Object.values(sticks).forEach(endStick);
-    ui?.querySelectorAll('.tb.on').forEach(b => { b.classList.remove('on'); if (b.dataset.hold && b.dataset.hold !== 'fire') keys.delete(b.dataset.hold); });
+    ui?.querySelectorAll('.tb.on').forEach(b => { b.classList.remove('on'); if (b.dataset.hold && !b.dataset.hold.startsWith('fire')) keys.delete(b.dataset.hold); });
     touch.steer.x = touch.steer.y = 0;
     for (const k in touch.axis) touch.axis[k] = 0;
   }
@@ -191,7 +192,7 @@ export function initTouch(api) {
     touch.on = v;
     if (v && !ui) build();
     document.body.classList.toggle('touch', v);
-    if (!v) { release(); mouse.lmb = false; }
+    if (!v) { release(); mouse.lmb = mouse.rmb = false; }
     // Swap the controls list and start-screen hint between touch and keyboard versions.
     desktopKeys ??= [$('keys1').innerHTML, document.querySelector('#start .small').textContent];
     const list = v ? TOUCH_KEYS.map(([k, d]) => `<kbd>${k}</kbd><span>${d}</span>`).join('') : desktopKeys[0];
@@ -240,7 +241,7 @@ export function initTouch(api) {
     if (mode === 'flight') {
       const t = findTarget(W, H);
       // While the laser is held, stay on the current target if it is still near the reticle.
-      if (t && (!fire || !aimTarget || t.ref === aimTarget || aimTarget.dead || aimTarget.hp <= 0)) aimTarget = t.ref;
+      if (t && (!(fire || fire2) || !aimTarget || t.ref === aimTarget || aimTarget.dead || aimTarget.hp <= 0)) aimTarget = t.ref;
       if (t && t.ref === aimTarget) {
         const d = Math.hypot(t.x, t.y), keep = Math.min(d, t.pr * 0.55);
         aimGoal.set(t.x, t.y).multiplyScalar(d > 0 ? 1 - keep / d : 0);
@@ -251,6 +252,7 @@ export function initTouch(api) {
     mouse.nx = aim.x / (W / 2); mouse.ny = aim.y / (H / 2);
     mouse.x = W / 2 + aim.x; mouse.y = H / 2 - aim.y;
     mouse.lmb = fire && mode === 'flight';
+    mouse.rmb = fire2 && mode === 'flight'; // [combat] right trigger group (mining beam by default)
     $('cursor').classList.toggle('lock', !!aimTarget);
     // Contextual buttons mirror the keyboard prompt logic.
     const { st, d } = api.nearestStation();

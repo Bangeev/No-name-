@@ -8,6 +8,8 @@ import { createShipFromBlueprint } from './shipdesign.js';
 import { BLOCKS } from './build.js';
 import { WS_KEY } from './world/state.js'; // [world]
 import './net.css';
+import { WEAPON_IDS } from './combat/defs.js'; // [combat]
+import { combat } from './combat/world.js'; // [combat] friendly-fire setting
 
 export const NET = {
   prefix: 'starforge-',   // PeerJS id of a room: starforge-<code>
@@ -26,6 +28,7 @@ const NAME_KEY = 'starforge-name';
 const BLOCK_IDS = new Set(BLOCKS.map(b => b.id));
 const ROCK_ID = /^-?\d{1,6},-?\d{1,6},-?\d{1,6}:\d{1,4}$/;
 const CTRL = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g;
+const FF_KEY = 'starforge-ff'; // [combat]
 const STATE_CH = 77; // id of the extra unordered, no-retransmit data channel used for ship state
 
 // ---------- small helpers ----------
@@ -34,6 +37,7 @@ const now = () => performance.now();
 const clean = (s, n) => typeof s === 'string' ? s.replace(CTRL, '').trim().slice(0, n) : '';
 const isInt = (v, lim) => Number.isInteger(v) && Math.abs(v) <= lim;
 const r2 = x => Math.round(x * 100) / 100, r4 = x => Math.round(x * 1e4) / 1e4;
+const wire = v => [r2(v.x), r2(v.y), r2(v.z)], wireDir = v => [r4(v.x), r4(v.y), r4(v.z)]; // [combat]
 const bucket = (rate, burst) => ({ rate, burst, n: burst, t: now() });
 function take(b) {
   const t = now();
@@ -102,6 +106,18 @@ function makeBeam() {
   return b;
 }
 
+// [combat] Weapon fire: [w, ox,oy,oz, dx,dy,dz] where w indexes WEAPON_IDS (combat/defs.js), o is the muzzle
+// (world metres) and d the unit direction. Guests send ['f', ...]; the host relays ['f', pid, ...]. Shots are
+// drawn on every screen; they damage another player only if that player turned friendly fire on.
+function parseFire(a, o) {
+  if (a.length !== o + 7 || !isInt(a[o], 64) || a[o] < 0 || a[o] >= WEAPON_IDS.length) return null;
+  for (let i = o + 1; i < o + 7; i++) if (typeof a[i] !== 'number' || !Number.isFinite(a[i])) return null;
+  const c = x => Math.max(-1e6, Math.min(1e6, x));
+  const d = new THREE.Vector3(a[o + 4], a[o + 5], a[o + 6]), l = d.length();
+  if (l < 0.5 || l > 1.5) return null;
+  return { w: a[o], p: new THREE.Vector3(c(a[o + 1]), c(a[o + 2]), c(a[o + 3])), d: d.divideScalar(l) };
+}
+
 // Ship state wire format (16 numbers): [t, px,py,pz, qx,qy,qz,qw, vx,vy,vz, throttle, flags, hx,hy,hz]
 // flags: 1 laser firing (h = beam end), 2 docked, 4 hidden (wrecked or in menu)
 function parseState(a, o) {
@@ -140,6 +156,7 @@ export function createNet(g) {
       <div class="nethead"><b id="netRoom"></b><span id="netPing"></span></div>
       <ul id="netPlayers"></ul>
       <div class="netbtns"><button id="netInvite" type="button">Invite</button><button id="netChat" type="button">Chat</button><button id="netLeave" type="button" class="ghost">Leave</button></div>
+      <button id="netFF" type="button" class="ghost" title="Whether friends' shots can damage your ship">Friendly fire: off</button>
       <input id="netLink" readonly hidden aria-label="Invite link">
     </section>
     <div id="chatLog" aria-live="polite"></div>
@@ -257,7 +274,7 @@ export function createNet(g) {
   function onIncoming(conn) {
     if (role !== 'host') { conn.close(); return; }
     const c = { conn, dc: null, pid: 0, name: '', ci: 0, ready: false, seen: now(), rtt: 0,
-      b: { state: bucket(40, 40), rock: bucket(30, 60), block: bucket(20, 30), chat: bucket(1.5, 4), misc: bucket(5, 10) } };
+      b: { state: bucket(40, 40), rock: bucket(30, 60), block: bucket(20, 30), chat: bucket(1.5, 4), misc: bucket(5, 10), fire: bucket(30, 40) } }; // [combat] fire
     conn.on('open', () => {
       if (role !== 'host') { conn.close(); return; }
       clients.set(conn.peer, c);
@@ -362,6 +379,15 @@ export function createNet(g) {
         setAppearance(c.pid, app); hostSendAll(['ap', c.pid, app], c);
         return;
       }
+      case 'f': { // [combat] weapon fire, relayed to everyone else
+        if (raw || !take(c.b.fire)) return;
+        const f = parseFire(m, 1); if (!f) return;
+        const r = remotes.get(c.pid);
+        if (r?.has && r.disp.distanceTo(f.p) > 400) return; // shots must start near the shooter
+        g.onFire?.(f.w, f.p, f.d);
+        hostSendAll(['f', c.pid, f.w, ...wire(f.p), ...wireDir(f.d)], c);
+        return;
+      }
       case 'p': if (!raw && take(c.b.misc)) safeSend(c.conn, ['P', m[1]]); return;
       case 'P': if (!raw && typeof m[1] === 'number') { c.rtt = Math.max(0, Math.min(9999, now() - m[1])); } return;
       case 'bye': if (!raw) dropClient(c, 'left'); return;
@@ -405,6 +431,11 @@ export function createNet(g) {
       conn.on('data', d => onHostMsg(d, false));
       conn.on('close', () => { if (hostConn === conn) lostHost(role === 'guest' ? 'The connection to the host closed.' : `Could not join room ${code}.`); });
       conn.on('error', () => {});
+      // A closed host tab shows up as an ICE disconnect within seconds, well before the ping timeout.
+      conn.on('iceStateChanged', st => {
+        if (!['disconnected', 'failed', 'closed'].includes(st)) return;
+        setTimeout(() => { if (hostConn === conn && role === 'guest' && now() - hostSeen > 1500) lostHost('The host left the game.'); }, st === 'disconnected' ? 1500 : 0);
+      });
     });
     p.on('error', e => {
       if (peer !== p) return;
@@ -450,6 +481,7 @@ export function createNet(g) {
       case 'wv': if (typeof m[1] === 'string' && WS_KEY.test(m[1]) && typeof m[2] === 'number' && m[2] >= 0 && m[2] <= 1) g.world?.netApply(m[1], m[2]); return; // [world]
       case 'wg': if (typeof m[1] === 'string' && WS_KEY.test(m[1])) g.world?.netClaimResult(m[1], m[2] === 1); return; // [world]
       case 'ap': if (remotes.has(m[1])) setAppearance(m[1], cleanAppearance(m[2])); return;
+      case 'f': { if (!isInt(m[1], 1e6) || m[1] === myPid || !remotes.has(m[1])) return; const f = parseFire(m, 2); if (f) g.onFire?.(f.w, f.p, f.d); return; } // [combat]
       case 'p': safeSend(hostConn, ['P', m[1]]); return;
       case 'P': if (typeof m[1] === 'number') { rtt = Math.max(0, Math.min(9999, now() - m[1])); renderPlayers(); } return;
       case 'bye': return lostHost('The host left the game.');
@@ -540,8 +572,11 @@ export function createNet(g) {
     if (role === 'host') { hostSendAll(['bye']); teardown(); g.toast('Room closed. You are playing solo.', 'warn'); }
     else if (role === 'guest') { safeSend(hostConn, ['bye']); lostHost('You left the room.'); }
   }
-  addEventListener('pagehide', () => {
+  // Closing the tab: say bye, then close the peer connections at once so the other side's 'close'
+  // fires now instead of after the ping timeout (a bye sent during unload rarely flushes).
+  addEventListener('pagehide', e => {
     if (role === 'host') hostSendAll(['bye']); else if (role === 'guest') safeSend(hostConn, ['bye']);
+    if (!e.persisted && peer) { try { peer.destroy(); } catch {} }
   });
 
   // ---------- remote ships ----------
@@ -756,6 +791,10 @@ export function createNet(g) {
     e.preventDefault(); openChat();
   });
   const blurAfter = fn => e => { e.currentTarget.blur(); fn(); };
+  // [combat] friendly fire: off by default, remembered per browser
+  const setFF = v => { combat.friendlyFire = v; $('netFF').textContent = `Friendly fire: ${v ? 'on' : 'off'}`; $('netFF').classList.toggle('ghost', !v); try { localStorage.setItem(FF_KEY, v ? '1' : '0'); } catch {} };
+  try { setFF(localStorage.getItem(FF_KEY) === '1'); } catch { setFF(false); }
+  $('netFF').addEventListener('click', blurAfter(() => { setFF(!combat.friendlyFire); g.toast(`Friendly fire ${combat.friendlyFire ? 'on: friends\' shots can hit you' : 'off'}`); }));
   $('netChat').addEventListener('click', blurAfter(openChat));
   $('netLeave').addEventListener('click', blurAfter(leave));
   $('netInvite').addEventListener('click', e => {
@@ -800,6 +839,11 @@ export function createNet(g) {
     update,
     // main.js hooks
     mined(it) { if (role === 'host' || role === 'guest') dirtyRocks.set(it.id, it); },
+    // [combat] a shot fired by the local player (see parseFire for the format)
+    fired(w, p, d) {
+      if (role === 'host') hostSendAll(['f', 0, w, ...wire(p), ...wireDir(d)]);
+      else if (role === 'guest') safeSend(hostConn, ['f', w, ...wire(p), ...wireDir(d)]);
+    },
     placed(x, y, z, id) {
       if (role === 'host') hostSendAll(['b', x, y, z, id]);
       else if (role === 'guest') safeSend(hostConn, ['b', x, y, z, id]);

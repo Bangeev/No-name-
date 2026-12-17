@@ -180,6 +180,7 @@ export function createForceFields(o) {
   const blockRips = fieldBlockMaterial().uniforms.uRip.value;
   let lastFieldCell = '';
   const sparkCol = new THREE.Color();
+  const sparks = at => { if (o.particles) for (let k = 0; k < (quality.level ? 10 : 4); k++) o.particles.emit(at, _b.randomDirection().multiplyScalar(30), sparkCol.setRGB(0.8, 1.6, 3), 1.4, 0.35, 3); };
 
   return {
     curtains, bubbleRt,
@@ -225,8 +226,23 @@ export function createForceFields(o) {
         if (!hit) continue;
         shields.absorb(bubbleRt, hit, g.boltDmg || 8, { type: 'energy' });
         bolt.life = 0; bolt.mesh.visible = false;
-        if (o.particles) for (let k = 0; k < (quality.level ? 10 : 4); k++)
-          o.particles.emit(hit, _b.randomDirection().multiplyScalar(30), sparkCol.setRGB(0.8, 1.6, 3), 1.4, 0.35, 3);
+        sparks(hit);
+      }
+      // combat/projectiles.js pool (structure of arrays): enemy shots that cross the bubble are stopped
+      // while it holds; once it collapses they pass and torpedoes reach the outpost.
+      const P = g.projectiles;
+      if (P) for (let i = 0; i < P.hi; i++) {
+        if (!P.on[i] || P.own[i] !== 1) continue; // OWNER.enemy
+        _b.set(P.px[i], P.py[i], P.pz[i]);
+        _a.set(P.vx[i], P.vy[i], P.vz[i]);
+        const step = Math.max(dt, 1 / 30) * 1.05, reach = bubbleR + _a.length() * step;
+        if (_b.distanceToSquared(o.outpostCore) > reach * reach) continue;
+        _a.multiplyScalar(-step).add(_b);
+        const hit = shields.intersectSegment(bubbleRt, _a, _b, _c);
+        if (!hit) continue;
+        if (shields.absorb(bubbleRt, hit, P.dmg[i] || 8, { type: 'energy' }) > 0) continue;
+        P.kill(i);
+        sparks(hit);
       }
       if (ship) {
         const inside = ship.pos.distanceTo(o.outpostCore) < bubbleR;

@@ -1,6 +1,6 @@
 # Starforge
 
-An open-world 3D space game that runs in the browser. Fly between five space stations, mine asteroids and huge planetesimals, siphon helium-3, salvage derelict wrecks, brave radioactive anomalies for exotic matter, trade and refine twelve materials, and build your ship from what you find. Raider wings hunt the deep belt: shoot them and collect their cargo pods.
+An open-world 3D space game that runs in the browser. Fly between five space stations, mine asteroids and huge planetesimals, siphon helium-3, salvage derelict wrecks, brave radioactive anomalies for exotic matter, trade and refine twelve materials, and build your ship from what you find. Raider wings hunt the deep belt: fight them with lasers, cannons, missiles and capital weapons, and salvage their wrecks.
 
 Everything is generated in code: ships, stations, planets, the nebula sky, textures and the synthesized sound. There are no asset files.
 
@@ -19,7 +19,9 @@ npm run build    # static build in dist/, ready to host anywhere
 | A / D, Space / C | Strafe, rise / sink |
 | Q / E | Roll |
 | Shift | Boost |
-| Left click | Mining laser (also damages raiders) |
+| Left / right click | Fire the weapon group on the left / right trigger (a new ship: guns left, mining beam right) |
+| 1 – 4 | Put guns, ordnance, mining beam or the capital weapon on the left trigger (Shift + 1 – 4: right trigger) |
+| T | Cycle targets. Missiles home on a target held in the lock bracket until it reads LOCKED |
 | B | Build mode (1–7 pick block, click place, right click remove, wheel distance) |
 | [ / ] / \ | Power pip to engines / weapons / shields (also Insert, Home, Page Up) |
 | ' | Power preset: balanced, attack, defence, speed (also End) |
@@ -31,6 +33,8 @@ npm run build    # static build in dist/, ready to host anywhere
 | Esc | Pause menu (leaves build mode or the station first) |
 | H / M | Controls and settings (graphics, sound) / mute |
 | ` (backquote) | Performance overlay: frame rate, frame time, draw calls |
+
+On phones and tablets the left stick flies and the right stick steers. **Fire** shoots the left trigger group and **Mine** the right one (the mining beam on a new ship).
 
 ## Code map
 | File | What it does |
@@ -45,7 +49,14 @@ npm run build    # static build in dist/, ready to host anywhere
 | `src/ship.js` | Player ship and traffic drones |
 | `src/shipdesign.js` | Ship blocks, blueprint encoding, stats, validation and merged-mesh generation |
 | `src/shipyard.js` | Shipyard: the voxel editor for your ship, opened while docked |
-| `src/pirates.js` | Raider AI, blaster bolts, explosions and loot pods |
+| `src/pirates.js` | Raider AI (roles, steering, avoidance, retreat), debris, salvage pods |
+| `src/parts/weapons.js` | Weapon parts (`w-*`): geometry, mounts, stats, costs, turret heads |
+| `src/combat/defs.js` | Weapon and damage tables (pure data) |
+| `src/combat/weapons.js` | Player weapon system: groups, aiming, turrets, heat, energy, ammo, lock-on, nova, HUD |
+| `src/combat/projectiles.js` | Pooled projectiles (instanced), swept hit tests, explosions |
+| `src/combat/enemy-designs.js`, `enemy-mesh.js` | Raider blueprints, stats, wings, loot tables; procedural raider hulls |
+| `src/combat/legacy-runtime.js` | Interim ShipRuntime for today's ships (see `src/parts/api.js`) |
+| `scripts/balance.mjs` | `npm run balance`: time-to-kill table and fight simulations |
 | `src/build.js` | Block building system and starter outpost |
 | `src/particles.js` | Glow particles and space dust |
 | `src/audio.js` | Synthesized sound: engine, weapons, impacts, shields, interface, positional audio, voice limiter, adaptive music, volume settings |
@@ -105,8 +116,35 @@ Contracts: each station posts three (delivery, bounty, salvage recovery, survey)
 
 Unlocks (`src/world/unlocks.js`): `core-*` parts are always available. Other parts need a licence for their tier (tier 2: 2,500 cr; tier 3: 9,000 cr + 20 plates + 12 circuits; capital: 30,000 cr + 8 power cores + 4 exotic, at Anvil Yards), and weapon (`w-*`), shield (`s-*`), tier 3+ engine and power, and tier 4 parts also need the matching data core. Each station's yard builds up to its yard tier. To gate a new family, add a rule to `DATA_CORES`; to gate one part, add it to `PART_CORES` (or call `unlocks.requireCore(partId, coreId)`). Open the game with `?unlockall` to unlock everything while testing.
 
+## Combat
+Weapons are ship parts: fit them in the shipyard. Every weapon belongs to a group: **1 guns** (fixed guns converge on the crosshair; turrets track the locked or nearest raider in their arc), **2 ordnance** (missiles, torpedoes), **3 mining beam**, **4 capital**. Guns heat up and lock out when overheated until they cool; weapons draw on the ship's power for each shot; missiles and torpedoes carry ammo that is refilled when you dock. A lead marker shows where to aim at the selected target; the bracket fills while a missile lock builds.
+
+| Weapon | Part | Tier | Damage | Behaviour |
+|---|---|---|---|---|
+| Mining beam | `w-mining-beam` (and the hull's mining laser) | 1 | energy, 22/s on rock | Continuous. Mines ore; burns hulls for 60% at short range |
+| Pulse laser | `w-pulse`, `w-pulse-t` turret | 1 / 2 | energy 8 x 5/s | Rapid bolts, strong against shields |
+| Autocannon | `w-autocannon`, `w-autocannon-t` turret | 1 / 2 | kinetic 6 x 9/s | Tracers, strong against hulls, almost no power |
+| Railgun | `w-railgun` | 3 | kinetic 120 | Hold to charge 0.9 s; the slug pierces up to 3 ships and swats missiles |
+| Missile pod | `w-missile-pod` | 2 | explosive 30, 12 m blast | 12 homing missiles, need a lock to home |
+| Torpedo tube | `w-torpedo` | 3 | explosive 260, 40 m blast | 3 slow guided torpedoes, can be shot down |
+| Flak turret | `w-flak` | 2 | kinetic 5, 14 m blast | Point defense: shoots down incoming missiles and torpedoes on its own |
+| Plasma cannon | `w-plasma` | 3 | energy 34, 6 m splash | Slow heavy globs |
+| Nova charge | `w-nova` | 4 | explosive 900, 520 m shockwave | Capital weapon: 3.5 s charge, a slow orb that detonates into an expanding shockwave that hits every raider, destroys ordnance and clears the asteroids it sweeps. 40 s cooldown |
+
+Damage types: **energy** is strong against shields and weak against armor, **kinetic** the reverse, **explosive** hits hulls hardest and splashes. Armor takes a flat amount off every hull hit, so rapid-fire guns suffer most against heavy hulls.
+
 ## Raiders
-Each station keeps a 1 km safe zone. Beyond it, raider wings spawn, and they get bigger the farther you are from Haven Ring. Your shield recharges after a few seconds out of fire. Docking repairs your hull. If your ship is destroyed you lose your cargo and respawn near Haven Ring. Buy the Shields upgrade at any station.
+Each station keeps a 1 km safe zone. Beyond it, raider wings spawn, and they get bigger and heavier the farther you are from Haven Ring. Your shield recharges after a few seconds out of fire. Docking repairs your hull and rearms your missiles. If your ship is destroyed you lose your cargo and respawn near Haven Ring.
+
+| Raider | Role |
+|---|---|
+| Interceptor | Fast dogfighter: chases your tail, breaks off when it overshoots, jinks under fire |
+| Gunship | Armored, shielded brawler with two cannon turrets; holds the middle distance and circles |
+| Bomber | Fires torpedoes at you, or at your outpost when you are near it; turns away after each run |
+| Missile boat | Keeps its distance and fires homing missile pairs; backs off when you close in |
+| Carrier (rare) | Capital ship deep in the belt: launches interceptors from its hangar, flak and cannon turrets on every side |
+
+Raiders steer around asteroids, keep apart from each other, flank, and retreat to recharge when badly damaged. Destroyed raiders break apart into burning debris and leave a salvage pod (credits, ore, components; sometimes a weapon part, shown as a violet pod). Near a station's safe zone you meet single interceptors that the starter ship can handle; gunship wings need a better ship (`npm run balance` prints the numbers).
 
 ## Power and shields
 Your reactor's output is split over three channels, engines, weapons and shields, in six pips (0 to 4 per channel). More pips mean more effect: a channel's level is 0.5 + 0.25 × pips, so 2 pips is normal, 4 is 150 % and 0 is half. Engine pips scale thrust, shield pips scale recharge, weapon pips feed the guns. Each channel has its own capacitor, and spare output charges the battery (capacitor banks add storage). Ask for more than you make and the channel browns out: its panel button flashes red and its level drops until you shift pips or ease off. Presets set pips and shield facing together: Attack (4 weapons, front facing), Defence (4 shields, all round), Speed (4 engines, rear facing), Balanced.
@@ -132,6 +170,9 @@ How the shared world works:
 - Credits, cargo and upgrades stay your own, in your own save. Joining a friend never overwrites your solo outpost: you get it back when you leave or when the host leaves.
 - Raiders are local: each player's raiders hunt only that player and are not visible to others.
 - Wrecks, planetesimals and anomalies come from a fixed world seed, so everyone shares the same sites. Mined veins and exotic shards, siphoned gas pockets and salvaged containers are shared too. The host decides who gets a salvage container when two pilots race for it.
+- Weapon fire is shared: everyone sees everyone's shots. Friendly fire is off by default; the **Friendly fire** button in the room panel lets friends' shots damage your own ship (each player decides for themselves).
+
+Weapon fire message (`net.js`): a guest sends `['f', w, ox, oy, oz, dx, dy, dz]`, where `w` is the index of the weapon in `WEAPON_IDS` (`src/combat/defs.js`), `o` the muzzle position in world metres and `d` the unit fire direction. The host checks it (integer weapon index in range, finite numbers, positions clamped to ±1e6, direction length 0.5–1.5, the muzzle within 400 m of the sender's ship, at most 30 per second with bursts of 40), draws it and relays `['f', pid, w, ox, oy, oz, dx, dy, dz]` to the other players. Receivers draw the shot; only when they turned friendly fire on can it damage them. Rocks broken by weapons sync through the existing rock message.
 - The host relays everything, so the room closes when the host leaves. Guests then go back to solo play in their own world.
 
 Some strict NATs (some mobile networks, corporate firewalls) block direct connections. Those players need a TURN relay: add one to `NET.iceServers` in `src/net.js`, for example `{ urls: 'turn:turn.example.com:3478', username: 'user', credential: 'secret' }`. Free and paid TURN services exist, or you can run `coturn` yourself.

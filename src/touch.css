@@ -33,6 +33,9 @@ body.touch.building #stR{top:calc(100% - var(--sb) - 190px)}
 #tFire{width:84px;height:84px;right:calc(var(--sr) + 22px);bottom:calc(var(--sb) + 22px);border:2px solid var(--hot);
   background:radial-gradient(circle,rgba(255,93,115,.3),rgba(10,14,28,.6) 70%);font-size:16px;box-shadow:0 0 18px rgba(255,93,115,.25)}
 #tFire.on{background:radial-gradient(circle,rgba(255,93,115,.65),rgba(255,93,115,.2) 70%);border-color:#ff8a9a}
+#tAlt{width:58px;height:58px;right:calc(var(--sr) + 140px);bottom:calc(var(--sb) + 86px);font-size:13px;border-color:rgba(127,232,255,.6)}
+#tAlt.on{background:radial-gradient(circle,rgba(127,232,255,.5),rgba(127,232,255,.15) 70%)}
+body.touch.building #tAlt{display:none}
 #tBoost{width:60px;height:60px;right:calc(var(--sr) + 120px);bottom:calc(var(--sb) + 16px);font-size:13px}
 #tRollL{right:calc(var(--sr) + 82px);bottom:calc(var(--sb) + 124px)}
 #tRollR{right:calc(var(--sr) + 24px);bottom:calc(var(--sb) + 124px)}
@@ -100,3 +103,6 @@ body.touch .hr,body.touch #hud:has(#hudEnergy:not([hidden])) .hr{left:calc(var(-
    become two pills in the system row (the pips stay on [ ] \ keys and on tablets' panel). */
 #tPwr,#tFace{display:none}
 @media (max-height:520px),(max-width:640px){body.touch #power{display:none}body.touch #tPwr,body.touch #tFace{display:flex}}
+/* [world] Scan and hold-to-salvage sit on the left, above the rise / sink buttons, clear of the system pills */
+body.touch #wTouch{right:auto;left:calc(var(--sl) + 20px);bottom:calc(var(--sb) + 222px);flex-direction:row}
+body.touch #wTouch button{min-width:72px;height:44px}

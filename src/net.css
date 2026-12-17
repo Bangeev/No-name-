@@ -32,3 +32,4 @@
 .marker.friend.off .dot{background:var(--pc)}
 .marker.friend b{color:var(--pc)}
 @media(max-height:560px){#chatLog{bottom:150px;width:min(300px,calc(100vw - 28px))}#chatForm{bottom:110px}#chatLog:not(.open) div:nth-last-child(n+4){display:none}#netPanel{top:auto;bottom:60px}}
+#netFF{width:100%;margin-top:6px;min-height:28px;font-size:12px} /* [combat] */
