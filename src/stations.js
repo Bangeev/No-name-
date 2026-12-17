@@ -18,6 +18,38 @@ function blinkers(group, pts, list) {
     list.push({ mesh: m, phase: i * 0.37 });
   });
 }
+// [gfx] Chasing guide lights: one Points draw per station, animated entirely in the vertex shader.
+// Each light has a phase along its lane; a bright pulse runs along the lane toward the dock.
+const guideMat = new THREE.ShaderMaterial({
+  uniforms: { uTime: { value: 0 }, uScale: { value: 500 } },
+  vertexShader: `attribute float aPhase; attribute vec3 aColor; uniform float uTime, uScale; varying vec3 vC; varying float vB;
+    void main(){ vec4 mv = modelViewMatrix * vec4(position, 1.0);
+      float k = fract(aPhase - uTime * 0.45);
+      vB = 0.22 + 1.6 * pow(1.0 - k, 10.0) + 0.5 * pow(1.0 - fract(k + 0.5), 14.0);
+      vC = aColor; gl_PointSize = clamp(4.5 * uScale / -mv.z, 1.5, 40.0); gl_Position = projectionMatrix * mv; }`,
+  fragmentShader: `varying vec3 vC; varying float vB;
+    void main(){ float d = length(gl_PointCoord - 0.5); float a = smoothstep(0.5, 0.05, d); gl_FragColor = vec4(vC * vB * a * a * 3.0, 1.0); }`,
+  transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+});
+function guides(group, lanes, color) {
+  const pos = [], ph = [], col = [], c = new THREE.Color(color);
+  lanes.forEach(lane => lane.forEach((p, i) => { pos.push(p.x, p.y, p.z); ph.push(i / lane.length); col.push(c.r, c.g, c.b); }));
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('aPhase', new THREE.Float32BufferAttribute(ph, 1));
+  g.setAttribute('aColor', new THREE.Float32BufferAttribute(col, 3));
+  const pts = new THREE.Points(g, guideMat);
+  pts.onBeforeRender = (r, s, cam) => {
+    guideMat.uniforms.uTime.value = performance.now() / 1000;
+    guideMat.uniforms.uScale.value = r.getDrawingBufferSize(_gs).y / (2 * Math.tan(THREE.MathUtils.degToRad(cam.fov || 60) / 2));
+  };
+  group.add(pts);
+  return pts;
+}
+const _gs = new THREE.Vector2();
+const lane = (n, f) => Array.from({ length: n }, (_, i) => f(i));
+const circle = (n, r, y) => lane(n, i => new THREE.Vector3(Math.cos(i / n * Math.PI * 2) * r, y, Math.sin(i / n * Math.PI * 2) * r));
+
 function tube(a, b, r, mat) {
   const d = new THREE.Vector3().subVectors(b, a);
   const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, d.length(), 10), mat);
@@ -54,6 +86,8 @@ function haven() {
   blinkers(g, [new THREE.Vector3(0, 226, 0)], blink);
   const dockRing = new THREE.Mesh(new THREE.TorusGeometry(44, 2.5, 8, 64), glow('#4fd8ff', 5));
   dockRing.rotation.x = Math.PI / 2; dockRing.position.y = -88; g.add(dockRing);
+  guides(g, [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([x, z]) => lane(12, i => new THREE.Vector3(x * 40, -330 + i * 20, z * 40))), '#4fd8ff');
+  guides(ring, [circle(48, 194, 9), circle(48, 194, -9)], '#ffc46a');
   return { g, spin, blink };
 }
 
@@ -79,6 +113,7 @@ function forge() {
   const crane = new THREE.Mesh(new THREE.BoxGeometry(220, 6, 6), dark);
   crane.position.y = 290; g.add(crane); spin.push({ obj: crane, axis: 'y', speed: 0.05 });
   blinkers(g, [new THREE.Vector3(110, 290, 0), new THREE.Vector3(-110, 290, 0), new THREE.Vector3(0, 300, 0)], blink);
+  guides(g, [0, 1, 2, 3].map(k => lane(16, i => new THREE.Vector3(Math.cos(k * Math.PI / 2 + 0.785) * 36, -200 + i * 26, Math.sin(k * Math.PI / 2 + 0.785) * 36))), '#ffb050');
   return { g, spin, blink };
 }
 
@@ -101,6 +136,7 @@ function harbor() {
   g.add(tube(new THREE.Vector3(0, -40, 0), new THREE.Vector3(0, -150, 0), 5, dark));
   const holder = new THREE.Group(); holder.add(dish); g.add(holder); spin.push({ obj: holder, axis: 'y', speed: 0.1 });
   blinkers(g, centers.map((c, i) => c.clone().add(new THREE.Vector3(0, domes[i][3] + 6, 0))), blink);
+  guides(g, centers.slice(1).map(c => lane(10, i => new THREE.Vector3().lerpVectors(c, centers[0], i / 10).add(new THREE.Vector3(0, 9, 0)))), '#7fe0ff');
   return { g, spin, blink };
 }
 
@@ -124,6 +160,7 @@ function prism() {
     g.add(tube(new THREE.Vector3(0, p.y * 0.3, 0), p, 4, dark));
     blinkers(g, [p.clone().add(new THREE.Vector3(0, 16, 0))], blink);
   }
+  guides(g, [circle(40, 112, 0)], '#ff8ae8');
   return { g, spin, blink };
 }
 

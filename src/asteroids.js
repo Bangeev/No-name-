@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { mulberry32, hash3, fbm3 } from './noise.js';
+import { quality } from './quality.js'; // [gfx]
 
 export const ORES = {
   iron: { name: 'Iron', value: 4, color: '#b8ada1' },
@@ -54,6 +55,74 @@ const MAT = {
   titanium: new THREE.MeshStandardMaterial({ color: '#56677d', roughness: 0.3, metalness: 0.9, flatShading: true }),
   crystal: new THREE.MeshStandardMaterial({ color: '#ff7ae6', roughness: 0.2, metalness: 0.2, flatShading: true, emissive: '#d42cc8', emissiveIntensity: 2.4 }),
 };
+
+// [gfx] Procedural surface detail for the rocks (medium and up): 3D noise in object space gives mottling,
+// crevices and roughness variation, ore veins glow in the ore's colour, and high/ultra add a noise bump.
+// Instancing is untouched; each instance gets its own noise offset from its position.
+const ROCK_LOOK = { // emi scales the material's own emissive; glow is the vein glow
+  iron: { vein: '#b0673e', glow: 0.0, width: 0.03, mot: 0.45, freq: 2.6, emi: 1 },
+  copper: { vein: '#ff9a55', glow: 0.5, width: 0.05, mot: 0.4, freq: 2.4, emi: 1 },
+  ice: { vein: '#8fe8ff', glow: 1.1, width: 0.045, mot: 0.22, freq: 1.8, emi: 0.8 },
+  titanium: { vein: '#d6ecff', glow: 0.5, width: 0.035, mot: 0.35, freq: 3.0, emi: 1 },
+  crystal: { vein: '#ffb0f6', glow: 1.6, width: 0.05, mot: 0.3, freq: 2.0, emi: 0.32 },
+};
+const ROCK_NOISE = `
+varying vec3 vRockP;
+float rkHash(vec3 p){ p = fract(p*vec3(443.897,441.423,437.195)); p += dot(p, p.yzx+19.19); return fract((p.x+p.y)*p.z); }
+float rkNoise(vec3 x){ vec3 i = floor(x), f = fract(x); f = f*f*(3.0-2.0*f);
+  return mix(mix(mix(rkHash(i), rkHash(i+vec3(1,0,0)), f.x), mix(rkHash(i+vec3(0,1,0)), rkHash(i+vec3(1,1,0)), f.x), f.y),
+             mix(mix(rkHash(i+vec3(0,0,1)), rkHash(i+vec3(1,0,1)), f.x), mix(rkHash(i+vec3(0,1,1)), rkHash(i+vec3(1,1,1)), f.x), f.y), f.z); }
+vec3 rkPerturb(vec3 surf_pos, vec3 surf_norm, vec2 dHdxy, float fd){
+  vec3 sx = normalize(dFdx(surf_pos)), sy = normalize(dFdy(surf_pos));
+  vec3 r1 = cross(sy, surf_norm), r2 = cross(surf_norm, sx);
+  float det = dot(sx, r1) * fd;
+  return normalize(abs(det) * surf_norm - sign(det) * (dHdxy.x * r1 + dHdxy.y * r2)); }
+float rkH, rkVein;
+`;
+function enhanceRock(mat, look, name) {
+  const veinCol = new THREE.Color(look.vein);
+  mat.onBeforeCompile = sh => {
+    const q = quality.level;
+    if (q === 0) return;
+    sh.uniforms.uVein = { value: veinCol };
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vRockP;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vRockP = transformed * ${look.freq.toFixed(2)};
+        #ifdef USE_INSTANCING
+          vRockP += instanceMatrix[3].xyz * 0.0137;
+        #endif`);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform vec3 uVein;' + ROCK_NOISE)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        {
+          vec3 p = vRockP;
+          float n = rkNoise(p) * 0.5 + rkNoise(p * 2.03 + 7.1) * 0.3 + rkNoise(p * 4.1 + 3.3) * 0.2;
+          ${q >= 2 ? 'n = n * 0.85 + rkNoise(p * 8.3 + 1.7) * 0.15;' : ''}
+          rkH = n;
+          float r = 1.0 - abs(rkNoise(p * 1.3 + 11.0) * 2.0 - 1.0);           // ridged: thin branching veins
+          float wv = ${look.width.toFixed(3)} * (0.5 + rkNoise(p * 0.7 + 4.0));
+          rkVein = smoothstep(1.0 - wv, 1.0 - wv * 0.35, r);
+          diffuseColor.rgb *= mix(1.0 - ${look.mot.toFixed(2)}, 1.0 + ${look.mot.toFixed(2)} * 0.6, smoothstep(0.25, 0.75, n));
+          diffuseColor.rgb *= 0.75 + 0.25 * smoothstep(0.2, 0.45, n);         // dark crevices
+          diffuseColor.rgb = mix(diffuseColor.rgb, uVein * 0.8, rkVein * 0.6);
+        }`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        roughnessFactor = clamp(roughnessFactor * (0.75 + 0.5 * rkH) - rkVein * 0.25, 0.05, 1.0);`)
+      .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
+        ${q >= 2 ? `{
+          float fade = 1.0 - smoothstep(250.0, 700.0, length(vViewPosition));
+          vec2 dh = vec2(dFdx(rkH), dFdy(rkH)) * 2.2 * fade;
+          normal = rkPerturb(-vViewPosition, normal, dh, faceDirection);
+        }` : ''}`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        totalEmissiveRadiance *= ${look.emi.toFixed(2)} * (0.7 + 0.6 * rkH);
+        totalEmissiveRadiance += uVein * rkVein * ${look.glow.toFixed(2)};`);
+  };
+  mat.customProgramCacheKey = () => `rock-${name}-${Math.min(quality.level, 2)}`;
+}
+for (const k in MAT) enhanceRock(MAT[k], ROCK_LOOK[k], k);
+quality.onChange(() => { for (const k in MAT) MAT[k].needsUpdate = true; });
 
 export class AsteroidField {
   constructor(scene, depleted, clearZones) {

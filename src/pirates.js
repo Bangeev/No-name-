@@ -1,29 +1,47 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ORE_IDS } from './asteroids.js';
+import { fx } from './fx.js';
 
 // Pirate raiders: small wings that hunt the player outside station safe zones.
 const glow = (c, k) => new THREE.MeshBasicMaterial({ color: new THREE.Color(c).multiplyScalar(k) });
 const MAT = {
-  hull: new THREE.MeshStandardMaterial({ color: '#3a2c31', metalness: 0.8, roughness: 0.35, flatShading: true }),
-  plate: new THREE.MeshStandardMaterial({ color: '#8a1d27', metalness: 0.5, roughness: 0.45, flatShading: true, emissive: '#c4101f', emissiveIntensity: 1.1 }),
-  tip: glow('#ff3030', 7),
-  eye: glow('#ffb03a', 4),
-  engine: glow('#ff4a30', 5),
+  hull: new THREE.MeshStandardMaterial({ color: '#2b2328', metalness: 0.85, roughness: 0.32, flatShading: true }),
+  plate: new THREE.MeshStandardMaterial({ color: '#7a1620', metalness: 0.55, roughness: 0.4, flatShading: true, emissive: '#9a0c18', emissiveIntensity: 0.35 }),
+  neon: glow('#ff2a2a', 5),
+  eye: glow('#ffb03a', 6),
+  engine: glow('#ff5a30', 5),
   bolt: new THREE.MeshBasicMaterial({ color: new THREE.Color('#ff6a3c').multiplyScalar(5), transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false }),
   pod: new THREE.MeshStandardMaterial({ color: '#ffd27a', emissive: '#ffb02e', emissiveIntensity: 2.2, metalness: 0.6, roughness: 0.3, flatShading: true }),
   podRing: glow('#ffd27a', 2.5),
 };
+// [gfx] Raider hull: an angular dart with anhedral blade wings, twin forward prongs, a glowing visor slit and
+// red neon leading edges, so it reads as hostile from any angle. Parts are merged per material (5 draw calls).
+const merge = parts => { const g = mergeGeometries(parts.map(p => p.index ? p.toNonIndexed() : p)); g.computeVertexNormals(); return g; };
+const wingGeo = s => {
+  const sh = new THREE.Shape();
+  sh.moveTo(1.2, 3.2); sh.lineTo(9.5, -2.6); sh.lineTo(9.9, -1.2); sh.lineTo(3.2, 4.6); sh.closePath();
+  return new THREE.ExtrudeGeometry(sh, { depth: 0.35, bevelEnabled: false }).rotateX(Math.PI / 2).scale(s, 1, 1).rotateZ(-0.38 * s);
+};
+const RAIDER = {
+  hull: merge([
+    new THREE.ConeGeometry(2.3, 12, 6).rotateX(-Math.PI / 2).scale(1, 0.62, 1),                  // fuselage
+    new THREE.CylinderGeometry(1.9, 2.4, 3.2, 6).rotateX(Math.PI / 2).translate(0, 0, 5.2).scale(1, 0.7, 1), // engine block
+    ...[1, -1].map(s => new THREE.ConeGeometry(0.42, 6, 4).rotateX(-Math.PI / 2).translate(1.7 * s, -0.35, -5.2)), // prongs
+    ...[1, -1].map(s => new THREE.CylinderGeometry(0.7, 0.9, 3.4, 6).rotateX(Math.PI / 2).translate(2.6 * s, -0.4, 4.6)), // nacelles
+  ]),
+  plate: merge([
+    wingGeo(1), wingGeo(-1),
+    ...[1, -1].map(s => new THREE.BoxGeometry(0.25, 3.0, 3.6).translate(0, 1.5, 0).rotateZ(-0.42 * s).translate(1.1 * s, 0.4, 3.4)), // canted tail fins
+  ]),
+  neon: merge([
+    ...[1, -1].map(s => new THREE.BoxGeometry(10.1, 0.24, 0.24).rotateY(0.61 * s).translate(5.35 * s, -0.17, 0.3).rotateZ(-0.38 * s)), // wing leading edges
+    ...[1, -1].map(s => new THREE.SphereGeometry(0.5, 8, 6).translate(9.7 * s, -0.17, -1.9).rotateZ(-0.38 * s)),           // wing tips
+  ]),
+  eye: new THREE.BoxGeometry(2.2, 0.32, 0.6).translate(0, 0.62, -2.6),                               // visor slit
+  engine: merge([...[1, -1].map(s => new THREE.CircleGeometry(0.75, 12).translate(2.6 * s, -0.4, 6.32)), new THREE.CircleGeometry(1.4, 12).scale(1, 0.6, 1).translate(0, 0, 6.82)]),
+};
 const GEO = {
-  body: new THREE.ConeGeometry(2.4, 11, 5).rotateX(-Math.PI / 2),
-  wing: (() => {
-    const s = new THREE.Shape();
-    s.moveTo(1.5, 2); s.lineTo(8, -3.5); s.lineTo(8.6, -1.2); s.lineTo(2, 4.5); s.closePath();
-    return new THREE.ExtrudeGeometry(s, { depth: 0.4, bevelEnabled: false }).rotateX(Math.PI / 2);
-  })(),
-  fin: new THREE.BoxGeometry(0.3, 2.6, 4).translate(0, 1.6, 2.5),
-  eye: new THREE.SphereGeometry(0.9, 10, 8),
-  tip: new THREE.SphereGeometry(0.45, 8, 6),
-  engine: new THREE.CircleGeometry(0.9, 12),
   bolt: new THREE.CylinderGeometry(0.4, 0.4, 8, 6).rotateX(Math.PI / 2),
   pod: new THREE.OctahedronGeometry(2.4, 0),
   podRing: new THREE.TorusGeometry(4, 0.25, 6, 32),
@@ -37,18 +55,7 @@ const UP = new THREE.Vector3(0, 1, 0), Z = new THREE.Vector3(0, 0, 1);
 
 function createRaider() {
   const g = new THREE.Group();
-  g.add(new THREE.Mesh(GEO.body, MAT.hull));
-  for (const s of [1, -1]) {
-    const w = new THREE.Mesh(GEO.wing, MAT.plate);
-    w.scale.x = s; g.add(w);
-    const e = new THREE.Mesh(GEO.engine, MAT.engine);
-    e.position.set(2.4 * s, 0, 5.2); g.add(e);
-    const tip = new THREE.Mesh(GEO.tip, MAT.tip);
-    tip.position.set(8.4 * s, 0, -2.4); g.add(tip);
-  }
-  g.add(new THREE.Mesh(GEO.fin, MAT.plate));
-  const eye = new THREE.Mesh(GEO.eye, MAT.eye);
-  eye.position.set(0, 0.8, -2.5); eye.scale.set(1, 0.6, 1.6); g.add(eye);
+  for (const k in RAIDER) g.add(new THREE.Mesh(RAIDER[k], MAT[k]));
   const root = new THREE.Group();
   g.scale.setScalar(1.6); root.add(g);
   return root;
@@ -224,6 +231,7 @@ export class Pirates {
       c.setRGB(3 + hot * 2, 1 + hot * 1.4, 0.3 + hot * 0.4);
       this.particles.emit(pos, this._a.randomDirection().multiplyScalar((20 + Math.random() * 90) * scale).addScaledVector(vel, 0.5), c, (2 + Math.random() * 3) * scale, 0.5 + Math.random() * 0.9, 1.6);
     }
+    fx.explosion(pos, scale);
     this.sfx.boom?.(0.45 * scale);
   }
 

@@ -1,10 +1,8 @@
 import * as THREE from 'three';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { createPost } from './post.js'; // [gfx]
+import { fx } from './fx.js'; // [gfx]
 import './style.css';
-import { createSky, SUN_DIR } from './sky.js';
+import { createSky, bakeSky, SUN_DIR } from './sky.js'; // [gfx] bakeSky
 import { createPlanets } from './planets.js';
 import { AsteroidField, ORES, ORE_IDS } from './asteroids.js';
 import { createStations } from './stations.js';
@@ -50,11 +48,10 @@ const sky = createSky(); scene.add(sky);
 const planets = createPlanets(scene);
 const stations = createStations(scene);
 
-const composer = new EffectComposer(renderer);
-composer.addPass(new RenderPass(scene, camera));
-const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.9, 0.55, 0.8);
-composer.addPass(bloom);
-composer.addPass(new OutputPass());
+// [gfx] post-processing (bloom, AA, grade, sun flare) and sky/environment bake live in post.js and sky.js
+bakeSky(renderer, scene);
+const composer = createPost(renderer, scene, camera);
+fx.init(scene);
 
 // ---------- game state ----------
 const fresh = () => ({ v: 1, credits: 150, cargo: Object.fromEntries(ORE_IDS.map(k => [k, 0])), up: { laser: 0, cargo: 0, engine: 0, shield: 0 }, hull: HULL_MAX, kills: 0,
@@ -355,6 +352,7 @@ const laser = new THREE.Group();
 laser.add(new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 1, 8, 1, true).translate(0, 0.5, 0), laserMat));
 laser.add(new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 1, 6).translate(0, 0.5, 0), laserCore));
 laser.visible = false; scene.add(laser);
+laserMat.visible = laserCore.visible = false; // [gfx] the beam is drawn by fx.js
 let mineTarget = null, fullWarn = 0, lock = null;
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Color(), UP = new THREE.Vector3(0, 1, 0);
 function updateMining(dt, t) {
@@ -388,6 +386,7 @@ function updateMining(dt, t) {
     laser.visible = true; laser.position.copy(origin);
     laser.quaternion.setFromUnitVectors(UP, dir.normalize());
     laser.scale.set(1 + Math.sin(t * 60) * 0.25, len, 1 + Math.sin(t * 60) * 0.25);
+    fx.beam(origin, end, ph ? '#ff8a4a' : inRange ? ORES[hit.item.type].color : null); // [gfx]
     if (ph) {
       _c.setRGB(3, 1.2, 0.5);
       for (let i = 0; i < 3; i++) particles.emit(ph.point, _a.randomDirection().multiplyScalar(50).add(ph.pirate.vel), _c, 1.6, 0.35, 3);
@@ -444,11 +443,12 @@ function refreshVitals() {
   $('hullBar').classList.toggle('low', hu < 0.3);
 }
 let dmgT = 0;
-function takeDamage(dmg) {
+function takeDamage(dmg, from) { // [gfx] from: bolt start point, for the shield flash
   if (mode === 'docked' || mode === 'menu' || wrecked) return;
   ship.lastDmg = t;
   const absorbed = Math.min(ship.shield, dmg);
   ship.shield -= absorbed; dmg -= absorbed;
+  fx.shieldHit(player.group, from || ship.pos, dmg <= 0); // [gfx]
   if (dmg > 0) S.hull = Math.max(0, S.hull - dmg);
   ship.shake = Math.max(ship.shake, dmg > 0 ? 0.6 : 0.25);
   const d = $('dmg'); d.classList.toggle('shield', dmg <= 0); d.style.opacity = dmg > 0 ? 1 : 0.6; dmgT = 0.25;
@@ -653,8 +653,10 @@ function frame() {
     else if (mode === 'build') { pr.hidden = false; pr.textContent = `Placing ${BLOCKS[selBlock].name} · wheel: distance ${placeDist} m`; }
     else pr.hidden = true;
   }
+  fx.update(dt, camera, mode === 'flight' ? THREE.MathUtils.clamp((ship.vel.length() - maxSpeed()) / (maxSpeed() * 0.8), 0, 1) : 0); // [gfx]
   composer.render();
 }
 frame();
 window.__game = { pirates, get field() { return field; }, camera, ship, get state() { return S; }, stations, get mode() { return mode; }, mouse, keys };
+Object.assign(window.__game, { renderer, scene, post: composer, fx }); // [gfx]
 }

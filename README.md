@@ -29,7 +29,9 @@ npm run build    # static build in dist/, ready to host anywhere
 | File | What it does |
 |---|---|
 | `src/main.js` | Game loop, flight, mining, docking, market, saving, HUD |
-| `src/sky.js` | Procedural nebula and star shader, sun direction |
+| `src/sky.js` | Nebula baked once into a cube map, realtime stars and sun, PMREM environment for reflections |
+| `src/post.js` | Post-processing per quality tier: bloom, MSAA or FXAA, ACES grade, sun flare, grain |
+| `src/fx.js` | Laser beam, impact flare, explosion shockwaves, shield hits, warp streaks |
 | `src/planets.js` | Planet textures, atmospheres, rings |
 | `src/asteroids.js` | Chunked, endless asteroid field and ore types |
 | `src/stations.js` | The four stations and their prices |
