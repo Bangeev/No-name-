@@ -26,6 +26,8 @@ const HTML = `
 <div id="tSys">
   <div class="tb pill" id="tBuild" data-tap="KeyB">Build</div>
   <div class="tb pill" id="tCam" data-tap="KeyV">Cam</div>
+  <div class="tb pill" id="tPwr" data-tap="End" aria-label="Power preset">Power</div>
+  <div class="tb pill" id="tFace" data-tap="PageDown" aria-label="Shield facing">Shield</div>
   <div class="tb pill" id="tMenu" data-tap="KeyH" aria-label="Menu"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></div>
 </div>
 <div class="tb pill wide" id="tDock" data-tap="KeyF" hidden></div>

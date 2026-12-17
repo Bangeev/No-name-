@@ -1,0 +1,25 @@
+#power{margin-top:10px;padding-top:8px;border-top:1px solid var(--line);text-align:left;user-select:none;-webkit-user-select:none}
+#power button{font:600 11px/1 "Chakra Petch",Inter,sans-serif;color:var(--ink);background:rgba(127,216,255,.06);border:1px solid var(--line);border-radius:7px;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+#power button:hover{border-color:rgba(127,216,255,.5)}
+#power button:active{transform:translateY(1px)}
+.pw-cols{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.pw-col{display:flex;flex-direction:column;align-items:center;gap:5px;padding:6px 0 5px}
+.pw-col b{font-weight:600;letter-spacing:.08em;color:var(--dim)}
+.pw-pips{display:flex;flex-direction:column-reverse;gap:3px}
+.pw-pips i{display:block;width:22px;height:5px;border-radius:2px;background:rgba(255,255,255,.1);transition:background .15s,box-shadow .15s}
+.pw-col[data-ch=engines] .pw-pips i.on{background:#ffb347;box-shadow:0 0 6px rgba(255,179,71,.6)}
+.pw-col[data-ch=weapons] .pw-pips i.on{background:#ff6a5a;box-shadow:0 0 6px rgba(255,106,90,.6)}
+.pw-col[data-ch=shields] .pw-pips i.on{background:#6fc8ff;box-shadow:0 0 6px rgba(111,200,255,.6)}
+.pw-col.brown{animation:pwBrown .35s steps(2) infinite;border-color:rgba(255,93,115,.7)}
+.pw-col.brown b{color:var(--hot)}
+@keyframes pwBrown{50%{background:rgba(255,93,115,.18)}}
+.pw-cap{height:3px;border-radius:2px;background:rgba(255,255,255,.08);margin:7px 0 6px;overflow:hidden}
+.pw-cap i{display:block;height:100%;width:0;background:linear-gradient(90deg,#6fc8ff,#b7f0ff);transition:width .2s}
+#power.overload .pw-cap i{background:var(--hot);animation:pwBrown .35s steps(2) infinite}
+.pw-row{display:grid;grid-template-columns:1fr 1.4fr;gap:6px}
+.pw-row button{padding:6px 4px;white-space:nowrap}
+.pw-face.dir{border-color:rgba(111,200,255,.6);color:#bfe8ff}
+#shieldBar.down{background:var(--hot);animation:pulse .5s infinite alternate}
+#shieldBar.rad{background:#b77bff}
+@media (pointer:coarse){.pw-col{padding:9px 0 7px}.pw-pips i{width:26px;height:6px}.pw-row button{padding:10px 4px;font-size:12px}}
+@media (max-height:520px){#power{margin-top:6px;padding-top:5px}.pw-cols{gap:4px}.pw-col{flex-direction:row;justify-content:center;padding:5px 0;gap:6px}.pw-pips{flex-direction:row;gap:2px}.pw-pips i,.pw-col .pw-pips i{width:6px;height:12px}.pw-cap{margin:5px 0 4px}.pw-row button{padding:7px 4px;font-size:11px}}

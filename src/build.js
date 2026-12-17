@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { panelTexture, solarTexture, repeat } from './textures.js';
+import { fieldBlockMaterial } from './systems/forcefields.js'; // [shields]
 
 export const CELL = 4;
 const PANEL = panelTexture(21);
@@ -10,6 +11,7 @@ export const BLOCKS = [
   { id: 'lamp', name: 'Lamp', cost: { copper: 1, crystal: 1 }, color: '#ffd59a' },
   { id: 'solar', name: 'Solar', cost: { copper: 2, iron: 1 }, color: '#2a4a9a' },
   { id: 'neon', name: 'Neon', cost: { crystal: 1, ice: 1 }, color: '#5ff4ff' },
+  { id: 'field', name: 'Force field', cost: { crystal: 1, ice: 2 }, color: '#58d8ff' }, // [shields] translucent, ships pass through
 ];
 const MATS = {
   hull: new THREE.MeshStandardMaterial({ color: '#c7ccd3', map: repeat(PANEL, 0.25, 0.25), metalness: 0.5, roughness: 0.5 }),
@@ -18,6 +20,7 @@ const MATS = {
   lamp: new THREE.MeshStandardMaterial({ color: '#fff1d6', emissive: '#ffc77a', emissiveIntensity: 3.2 }),
   solar: new THREE.MeshStandardMaterial({ map: solarTexture(), metalness: 0.7, roughness: 0.25, emissive: '#0a1a50', emissiveIntensity: 0.5 }),
   neon: new THREE.MeshStandardMaterial({ color: '#7ff7ff', emissive: '#22e8ff', emissiveIntensity: 3.6 }),
+  field: fieldBlockMaterial(), // [shields] one instanced draw call for every field block
   core: new THREE.MeshStandardMaterial({ color: '#ffffff', map: repeat(PANEL, 0.25, 0.25), emissive: '#ff4d6a', emissiveIntensity: 2.2, metalness: 0.4, roughness: 0.4 }),
 };
 
@@ -42,8 +45,8 @@ export class BuildSystem {
   }
   key(x, y, z) { return `${x},${y},${z}`; }
   has(x, y, z) { return this.blocks.has(this.key(x, y, z)); }
-  set(x, y, z, id) { this.blocks.set(this.key(x, y, z), { x, y, z, id }); this.dirty = true; }
-  remove(k) { const b = this.blocks.get(k); this.blocks.delete(k); this.dirty = true; return b; }
+  set(x, y, z, id) { this.blocks.set(this.key(x, y, z), { x, y, z, id }); this.dirty = true; this.version = (this.version || 0) + 1; } // [shields] version
+  remove(k) { const b = this.blocks.get(k); this.blocks.delete(k); this.dirty = true; this.version = (this.version || 0) + 1; return b; }
   rebuild() {
     if (!this.dirty) return;
     this.dirty = false;

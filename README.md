@@ -20,12 +20,14 @@ npm run build    # static build in dist/, ready to host anywhere
 | Q / E | Roll |
 | Shift | Boost |
 | Left click | Mining laser (also damages raiders) |
-| B | Build mode (1–6 pick block, click place, right click remove, wheel distance) |
+| B | Build mode (1–7 pick block, click place, right click remove, wheel distance) |
+| [ / ] / \ | Power pip to engines / weapons / shields (also Insert, Home, Page Up) |
+| ' | Power preset: balanced, attack, defence, speed (also End) |
+| ; | Shield facing: all round, front, rear (also Page Down) |
 | F | Dock at a nearby station (the station menu opens the Shipyard) |
 | V | Chase or cockpit camera |
-| H / M | Controls and settings / mute |
 | Esc | Pause menu (leaves build mode or the station first) |
-| H / M | Controls (with the graphics setting) / mute |
+| H / M | Controls and settings (graphics, sound) / mute |
 | ` (backquote) | Performance overlay: frame rate, frame time, draw calls |
 
 ## Code map
@@ -49,6 +51,14 @@ npm run build    # static build in dist/, ready to host anywhere
 | `src/ui/icons.js` | Material sprites (SVG) and rendered part icons cached in IndexedDB |
 | `src/ui/menus.js` | Pause menu, sound settings, start-screen showcase, interface sounds |
 | `src/net.js`, `src/net.css` | Multiplayer: lobby, peer-to-peer sync, remote ships, chat |
+| `src/systems/power.js` | Reactors, batteries, power pips per channel, brownout |
+| `src/systems/power-ui.js` | Power panel: pips, presets and shield facing, by key or touch |
+| `src/systems/shields.js`, `shield-material.js` | Hull-fitted shield ellipsoids, damage types, facing, collapse and reboot, force-field shader |
+| `src/systems/forcefields.js` | Docking-bay curtains, the Force field outpost block, the outpost core bubble |
+| `src/systems/nova.js` | `fx.nova(position, radius, duration)` shockwave |
+| `src/systems/cosmic.js` | Rare star nova event and its exotic-matter field |
+| `src/systems/legacy-adapter.js` | ShipRuntime stand-ins for the block ship and raiders |
+| `src/parts/shields.js` | Shield generators S/M/L, capacitor bank, amplifier, deflector, point defense (`s-*` parts) |
 
 ## Interface
 - **HUD:** credits and cargo top left, speed, shield, hull and power top right, the target panel top centre, weapon groups along the bottom, the scanner bottom right. On phones the HUD moves to the top edge so the thumb controls stay clear.
@@ -62,6 +72,18 @@ npm run build    # static build in dist/, ready to host anywhere
 
 ## Raiders
 Each station keeps a 1 km safe zone. Beyond it, raider wings spawn, and they get bigger the farther you are from Haven Ring. Your shield recharges after a few seconds out of fire. Docking repairs your hull. If your ship is destroyed you lose your cargo and respawn near Haven Ring. Buy the Shields upgrade at any station.
+
+## Power and shields
+Your reactor's output is split over three channels, engines, weapons and shields, in six pips (0 to 4 per channel). More pips mean more effect: a channel's level is 0.5 + 0.25 × pips, so 2 pips is normal, 4 is 150 % and 0 is half. Engine pips scale thrust, shield pips scale recharge, weapon pips feed the guns. Each channel has its own capacitor, and spare output charges the battery (capacitor banks add storage). Ask for more than you make and the channel browns out: its panel button flashes red and its level drops until you shift pips or ease off. Presets set pips and shield facing together: Attack (4 weapons, front facing), Defence (4 shields, all round), Speed (4 engines, rear facing), Balanced.
+
+Shields wrap the hull in a fitted ellipsoid. Energy bolts are absorbed in full; kinetic rounds push 25 % through to the hull; explosions cost the shield 35 % extra (a point-defense projector removes part of that). Facing a shield front makes hits on the nose up to 50 % cheaper (more with a directional deflector) and hits from behind dearer. Shields recharge 3 s after the last hit. When one collapses it reboots after about 7 s at 30 % charge; capacitor banks speed that up. Raiders carry light shields too.
+
+Outposts: the **Force field** block (1 crystal, 2 ice) is a translucent energy panel ships fly through. Your outpost core projects a bubble that stops raider bolts. Station docking bays are covered by energy curtains that ripple as you pass.
+
+### Cosmic nova and exotic fields
+Every half hour or so a distant star goes nova: it flares in the sky, and soon after a field of exotic-matter rocks condenses somewhere near you for four minutes. Their radiation drains shields, so keep your distance or charge through fast. Systems that own the universe can hook in (`createCosmic` in `src/systems/cosmic.js`):
+- `cosmic.setExoticSpawner(fn)`: `fn({ center, radius, duration })` returns `{ hazards: [{ pos, r }], remove() }` to spawn your own field (for example mineable rocks); return `null` to use the built-in one. Radiation follows `hazards`.
+- `cosmic.spawnExoticField(center, { radius, duration })`, `cosmic.trigger({ dir, fieldAt })`, `cosmic.exposure(pos)`, `cosmic.contacts()` and `cosmic.on(fn)` for `'nova'`, `'field'` and `'fieldEnd'`.
 
 ## Play with friends
 Up to 8 pilots can share one sector. There is no game server: browsers connect directly to each other over WebRTC (PeerJS). The free PeerJS broker only introduces the players.

@@ -21,6 +21,12 @@ import { initMenus } from './ui/menus.js'; // [ui]
 import { mergeStatic } from './merge.js'; // [perf]
 import { quality } from './quality.js'; // [perf]
 import { Perf, graphicsSetting } from './perf.js'; // [perf]
+import { power } from './systems/power.js'; // [shields]
+import { shields } from './systems/shields.js'; // [shields]
+import { createLegacyRuntime, createRaiderRuntime } from './systems/legacy-adapter.js'; // [shields]
+import { createPowerUI, POWER_KEYS } from './systems/power-ui.js'; // [shields]
+import { createForceFields } from './systems/forcefields.js'; // [shields]
+import { createCosmic } from './systems/cosmic.js'; // [shields]
 
 {
 const $ = id => document.getElementById(id);
@@ -83,7 +89,14 @@ const pirates = new Pirates(scene, particles, sfx);
 
 const player = createPlayerShip();
 scene.add(player.group);
-const ship = { pos: player.group.position, quat: player.group.quaternion, vel: new THREE.Vector3(), ang: new THREE.Vector3(), throttle: 0, shield: 40, lastDmg: -99, shake: 0 };
+const ship = { pos: player.group.position, quat: player.group.quaternion, vel: new THREE.Vector3(), ang: new THREE.Vector3(), throttle: 0, lastDmg: -99, shake: 0 };
+// [shields] The player as a ShipRuntime. When the modular runtime lands, swap this one call for createShipRuntime(...).
+const playerRt = createLegacyRuntime(player, { stats: () => fin(), onHull: d => { S.hull = Math.max(0, S.hull - d); } });
+shields.init({ particles }).attach(playerRt, { player: true, persistent: true });
+const forceFields = createForceFields({ scene, stations, build, cell: CELL, particles, outpostCore: OUTPOST.clone().add(new THREE.Vector3(0, CELL, 0)) });
+const cosmic = createCosmic({ scene, sky });
+const powerUI = createPowerUI({ parent: $('flight'), runtime: () => playerRt, active: () => mode === 'flight' || mode === 'build', sfx });
+// [/shields]
 
 const drones = [];
 for (let i = 0; i < 12; i++) {
@@ -115,6 +128,7 @@ function applyBlueprint() { // rebuilds the player ship from S.blueprint, dispos
   shipBase = player.stats; finC = null;
   setActiveBlueprint(S.blueprint);
   sfx.setShipSize(shipBase.radius); ui?.refreshShowcase(); // [ui]
+  playerRt.rebuilt(); // [shields] refit the shield ellipsoid and re-read parts
 }
 const cap = () => fin().cargo;
 const used = () => ORE_IDS.reduce((a, k) => a + S.cargo[k], 0);
@@ -132,8 +146,8 @@ const danger = p => THREE.MathUtils.clamp((p.distanceTo(havenPos()) - SAFE_R) / 
 const KEYS = [
   ['Mouse', 'Steer toward the cursor'], ['W / S', 'Thrust forward / reverse'], ['A / D', 'Strafe'], ['Space / C', 'Rise / sink'],
   ['Q / E', 'Roll'], ['Shift', 'Boost'], ['Arrows', 'Turn without the mouse'], ['Left click', 'Mining laser (also burns raiders)'],
-  ['B', 'Build mode: 1–6 pick block, click place, right click remove, wheel sets distance'], ['F', 'Dock near a station'],
-  ['V', 'Chase or cockpit camera'], ['H', 'Controls'], ['M', 'Mute'], ['Esc', 'Pause menu'], // [ui] Esc
+  ['B', 'Build mode: 1–7 pick block, click place, right click remove, wheel sets distance'], ['F', 'Dock near a station'],
+  ['V', 'Chase or cockpit camera'], ['H', 'Controls'], ['M', 'Mute'], ['Esc', 'Pause menu'], ...POWER_KEYS, // [ui] [shields]
 ];
 for (const id of ['keys1', 'keys2']) $(id).innerHTML = KEYS.map(([k, d]) => `<kbd>${k}</kbd><span>${d}</span>`).join('');
 $('ores').innerHTML = ORE_IDS.map(k => `<li id="ore-${k}"><img src="${materialIcon(k)}" alt="">${ORES[k].name}<b>0</b></li>`).join(''); // [ui] material icons
@@ -223,7 +237,7 @@ addEventListener('keydown', e => {
     case 'KeyV': cockpit = !cockpit; break;
     case 'KeyM': sfx.muted = !sfx.muted; toast(sfx.muted ? 'Sound off' : 'Sound on'); break;
     default:
-      if (/^Digit[1-6]$/.test(e.code)) { selBlock = +e.code.slice(5) - 1; refreshHotbar(); if (mode === 'flight') setMode('build'); }
+      if (/^Digit[1-7]$/.test(e.code)) { selBlock = +e.code.slice(5) - 1; refreshHotbar(); if (mode === 'flight') setMode('build'); }
   }
 });
 addEventListener('keyup', e => keys.delete(e.code));
@@ -278,7 +292,7 @@ function tryDock() {
   docked = st; ship.vel.set(0, 0, 0);
   setMode('docked'); sfx.dock(); // [ui]
   if (S.hull < hullMax()) toast(`Hull repaired at ${st.name}`, 'gold');
-  S.hull = hullMax(); ship.shield = shieldMax(); refreshVitals();
+  S.hull = hullMax(); shields.refill(playerRt); power.refill(); refreshVitals(); // [shields]
   if (!S.contracts[st.id]) S.contracts[st.id] = makeContract(st);
   $('station').hidden = false;
   renderStation();
@@ -294,7 +308,7 @@ const yard = new Shipyard({
   onLaunch(r) {
     S.blueprint = r.blueprint; S.cargo = r.cargo;
     applyBlueprint();
-    S.hull = hullMax(); ship.shield = shieldMax(); lastVit = '';
+    S.hull = hullMax(); shields.refill(playerRt); lastVit = ''; // [shields]
     refreshCargo(); refreshVitals(); save();
     undock();
     toast('New ship launched', 'gold'); sfx.blip(520, 0.4, 'triangle', 0.25);
@@ -450,7 +464,9 @@ function updateMining(dt, t) {
     if (ph) {
       _c.setRGB(3, 1.2, 0.5);
       for (let i = 0; i < 3; i++) particles.emit(ph.point, _a.randomDirection().multiplyScalar(50).add(ph.pirate.vel), _c, 1.6, 0.35, 3);
-      if (pirates.damage(ph.pirate, laserDps() * 1.15 * dt)) {
+      const rr = ph.pirate.rt ||= shields.attach(createRaiderRuntime(ph.pirate), {}).rt; // [shields] raiders carry shields
+      const dealt = laserDps() * 1.15 * dt;
+      if (pirates.damage(ph.pirate, dealt - rr.hit(ph.point, dealt, { type: 'energy', source: 'player' }).absorbed)) {
         S.kills++; ship.shake = Math.max(ship.shake, 0.5);
         toast('Raider destroyed: grab its cargo pod', 'gold');
       }
@@ -478,7 +494,8 @@ function updateMining(dt, t) {
   } else laser.visible = false;
   // [ui] target readout goes through the HUD contract
   if (ph && ph.pirate.hp > 0) {
-    hud.target({ name: 'Raider', kind: 'raider', hostile: true, hull: ph.pirate.hp / ph.pirate.maxHp, distance: ph.pirate.pos.distanceTo(ship.pos), pos: ph.pirate.pos, radius: 6 });
+    const rs = ph.pirate.rt ? shields.state(ph.pirate.rt) : null; // [shields]
+    hud.target({ name: 'Raider', kind: 'raider', hostile: true, hull: ph.pirate.hp / ph.pirate.maxHp, shield: rs ? rs.frac : 0, distance: ph.pirate.pos.distanceTo(ship.pos), pos: ph.pirate.pos, radius: 6 }); // [ui] [shields]
   } else if (mineTarget && mode === 'flight') {
     hud.target({ name: `${ORES[mineTarget.type].name} asteroid`, kind: 'rock', color: ORES[mineTarget.type].color, hull: mineTarget.hp / mineTarget.maxHp,
       distance: hit.point.distanceTo(ship.pos), sub: `${mineTarget.units - mineTarget.taken} units left`, pos: mineTarget.pos, radius: mineTarget.r });
@@ -488,26 +505,26 @@ function updateMining(dt, t) {
 // ---------- combat ----------
 let lastVit = '';
 function refreshVitals() {
-  const sh = ship.shield / shieldMax(), hu = S.hull / hullMax();
-  const k = sh.toFixed(3) + hu.toFixed(3);
+  const ss = shields.state(playerRt), sh = ss.frac, hu = S.hull / hullMax(); // [shields]
+  const k = sh.toFixed(3) + hu.toFixed(3) + ss.broken;
   if (k === lastVit) return; lastVit = k;
-  $('shieldBar').style.width = sh * 100 + '%';
+  $('shieldBar').style.width = (ss.broken ? 100 : sh * 100) + '%';
+  $('shieldBar').classList.toggle('down', ss.broken); // [shields]
   $('hullBar').style.width = hu * 100 + '%';
   $('hullBar').classList.toggle('low', hu < 0.3);
 }
 let dmgT = 0;
 const _dmgDir = new THREE.Vector3(), _dmgQ = new THREE.Quaternion(); // [ui]
-function takeDamage(dmg, from) { // [gfx] from: bolt start point, for the shield flash
+function takeDamage(dmg, from, type = 'energy') { // [gfx] [shields] from: bolt start point
   if (mode === 'docked' || mode === 'menu' || wrecked) return;
   ship.lastDmg = t;
-  const absorbed = Math.min(ship.shield, dmg);
-  ship.shield -= absorbed; dmg -= absorbed;
-  fx.shieldHit(player.group, from || ship.pos, dmg <= 0); // [gfx]
-  if (dmg > 0) S.hull = Math.max(0, S.hull - dmg);
+  // [shields] shields first (shieldHooks), the rest reaches the hull through the runtime
+  const point = shields.surfacePoint(playerRt, from || _a.copy(ship.pos).addScaledVector(FWD, -10), new THREE.Vector3());
+  dmg -= playerRt.hit(point, dmg, { type, dir: _b.subVectors(ship.pos, from || point).normalize(), source: 'raider' }).absorbed;
+  hud.damageFrom?.(_b.subVectors(from || point, ship.pos).normalize().applyQuaternion(_q.copy(ship.quat).invert()));
   ship.shake = Math.max(ship.shake, dmg > 0 ? 0.6 : 0.25);
   const d = $('dmg'); d.classList.toggle('shield', dmg <= 0); d.style.opacity = dmg > 0 ? 1 : 0.6; dmgT = 0.25;
   sfx.hit(dmg <= 0);
-  if (from) hud.damageFrom(_dmgDir.subVectors(from, ship.pos).applyQuaternion(_dmgQ.copy(ship.quat).invert())); // [ui]
   refreshVitals();
   if (S.hull <= 0) destroyShip();
 }
@@ -524,7 +541,7 @@ function destroyShip() {
     pirates.clear(); pirates.spawnIn = 60;
     ship.pos.copy(START); ship.quat.setFromEuler(new THREE.Euler(0, 0.15, 0)); ship.vel.set(0, 0, 0);
     camQ.copy(ship.quat);
-    S.hull = hullMax(); ship.shield = shieldMax();
+    S.hull = hullMax(); shields.refill(playerRt); power.refill(); // [shields]
     refreshCargo(); refreshVitals(); save();
     toast('Ship rebuilt at Haven Ring. Raiders keep to the deep belt.', 'warn');
   }, 2800);
@@ -555,7 +572,8 @@ function updateFlight(dt, t) {
   const thr = active ? k('KeyW') - k('KeyS') : 0;
   const str = active ? k('KeyD') - k('KeyA') : 0;
   const lift = active ? k('Space') - k('KeyC') : 0;
-  const acc = fin().accel * (boost && thr > 0 ? 2.6 : 1) * (mode === 'build' ? 0.5 : 1);
+  const acc = fin().accel * (boost && thr > 0 ? 2.6 : 1) * (mode === 'build' ? 0.5 : 1)
+    * power.level('engines'); // [shields] engine power pips and brownout scale thrust
   ship.vel.addScaledVector(FWD, thr * acc * dt).addScaledVector(RIGHT, str * acc * 0.6 * dt).addScaledVector(UPV, lift * acc * 0.6 * dt);
   ship.vel.multiplyScalar(Math.exp(-(mode === 'build' ? 2.5 : mode === 'docked' ? 8 : 0.55) * dt));
   const vmax = maxSpeed() * (boost ? 2.4 : 1);
@@ -633,7 +651,7 @@ function applySave(d) {
   else { ship.pos.copy(START); ship.quat.setFromEuler(new THREE.Euler(0, 0.15, 0)); }
   camQ.copy(ship.quat); ship.vel.set(0, 0, 0);
   applyBlueprint(); // [shipyard] old saves without a blueprint get the starter ship
-  S.hull = THREE.MathUtils.clamp(+S.hull || hullMax(), 1, hullMax()); ship.shield = shieldMax(); lastVit = '';
+  S.hull = THREE.MathUtils.clamp(+S.hull || hullMax(), 1, hullMax()); shields.refill(playerRt); lastVit = ''; // [shields]
   pirates.clear();
   if (field) field.dispose(); // [perf] the field owns shared per-type meshes
   field = new AsteroidField(scene, depleted, [
@@ -702,7 +720,13 @@ function frame() {
       onHit: takeDamage, hitR: shipBase.hitR, // [shipyard]
       onWing: n => { toast(n > 1 ? `${n} raiders inbound!` : 'Raider inbound!', 'warn'); sfx.blip(330, 0.35, 'square', 0.1); },
       onLoot: l => { S.credits += l.credits; S.cargo[l.ore] += l.amount; toast(`Cargo pod: +${l.credits} credits, +${l.amount} ${ORES[l.ore].name}`, 'gold'); sfx.blip(780, 0.25, 'triangle', 0.2); refreshCargo(l.ore); } });
-    if (t - ship.lastDmg > 3.5 && ship.shield < shieldMax()) ship.shield = Math.min(shieldMax(), ship.shield + fin().shieldRegen * dt);
+    // [shields] power, shields (regen runs on the shields channel), force fields and the cosmic event
+    power.update(dt, playerRt, { throttle: wrecked || mode === 'docked' ? 0 : Math.max(0, ship.throttle - 0.15) });
+    shields.update(dt);
+    forceFields.update(dt, t, { ship: wrecked ? null : ship, bolts: pirates.bolts });
+    const rad = cosmic.update(dt, { ship: wrecked || mode === 'docked' ? null : ship, runtime: playerRt, mode, isSafe: inSafeZone });
+    $('shieldBar').classList.toggle('rad', rad > 0.05);
+    powerUI.update(); // [shields] the power panel is the energy readout (hud.energy would duplicate it)
     refreshVitals();
     if (dmgT > 0 && (dmgT -= dt) <= 0) $('dmg').style.opacity = 0;
     const mt = mode === 'flight' ? `Flight · <span class="${safe ? 'safe' : 'hostile'}">${safe ? 'Safe zone' : 'Hostile space'}</span>` : mode === 'build' ? 'Build mode' : 'Docked';
@@ -759,4 +783,5 @@ Object.assign(window.__game, { renderer, scene, post: composer, fx, net }); // [
 initTouch({ keys, mouse, camera, ship, pirates, sfx, save, placeBlock, removeBlock, nearestStation, laserRange, field: () => field, mode: () => mode, placeDist: () => placeDist });
 Object.assign(window.__game, { sfx, hud, ui }); // [ui]
 Object.assign(window.__game, { perf, quality }); // [perf]
+Object.assign(window.__game, { power, shields, playerRt, forceFields, cosmic, build }); // [shields]
 }

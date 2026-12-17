@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { quality } from './quality.js';
 import { mulberry32 } from './noise.js';
+import { NovaFx } from './systems/nova.js'; // [shields]
 
 // Lightweight combat and flight effects. Every system is a handful of pooled meshes that are hidden
 // (zero draw calls) while idle. Call fx.init(scene) once and fx.update(dt, camera, warp) every frame.
@@ -148,8 +149,12 @@ class Fx {
     this.warp = new THREE.LineSegments(g, this.warpMat);
     this.warp.frustumCulled = false; this.warp.visible = false; this.warpN = N;
     this.warpAmt = 0;
+    this.novaFx = new NovaFx().init(scene); // [shields]
     return this;
   }
+
+  // [shields] Expanding nova shockwave: flash, light, refracting shell and rings, debris sparks. See systems/nova.js.
+  nova(position, radius = 60, duration = 1.8) { return this.novaFx.spawn(position, radius, duration); }
 
   // Call every frame the laser fires. color: hit colour (CSS/Color) or null when the beam hits nothing.
   beam(from, to, color) {
@@ -210,6 +215,7 @@ class Fx {
 
   update(dt, camera, warp = 0) {
     this.t += dt;
+    this.novaFx.update(dt, camera); // [shields]
     const t = this.t, q = quality.level;
     // beam
     const bm = this.beamMesh;
