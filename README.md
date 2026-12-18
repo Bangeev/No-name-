@@ -34,6 +34,9 @@ npm run build    # static build in dist/, ready to host anywhere
 | H / M | Controls and settings (graphics, sound) / mute |
 | ` (backquote) | Performance overlay: frame rate, frame time, draw calls |
 
+### Play on iPhone or iPad like an app
+Open the game's address in Safari, tap **Share**, then **Add to Home Screen**. Starforge gets its own icon and opens full screen with no browser bars. After the first launch it also works offline (multiplayer needs a connection). Updates arrive the next time you open it online. Saves live on the device, separate from Safari's copy of the page. Android Chrome offers **Install app** the same way.
+
 On phones and tablets the left stick flies and the right stick steers. **Fire** shoots the left trigger group and **Mine** the right one (the mining beam on a new ship).
 
 ## Code map
@@ -74,6 +77,7 @@ On phones and tablets the left stick flies and the right stick steers. **Fire** 
 | `src/systems/cosmic.js` | Rare star nova event and its exotic-matter field |
 | `src/systems/legacy-adapter.js` | ShipRuntime stand-ins for the block ship and raiders |
 | `src/parts/shields.js` | Shield generators S/M/L, capacitor bank, amplifier, deflector, point defense (`s-*` parts) |
+| `src/pwa.js`, `public/sw.js`, `public/manifest.webmanifest` | Installable app: Home Screen icon, full screen, offline cache (the build writes the file list into `sw.js`, see `vite.config.js`). `node scripts/icons.mjs` redraws the icons |
 | `src/quality.js` | Graphics tiers (low to ultra), automatic choice from device and GPU |
 | `src/perf.js` | Frame timing, dynamic resolution, automatic tier drop, performance overlay, graphics setting |
 | `src/merge.js` | Merges static meshes per material and instances blinking lights, to cut draw calls |

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { createPost } from './post.js'; // [gfx]
 import { fx } from './fx.js'; // [gfx]
 import './style.css';
+import './pwa.js'; // [mobile] installable app, offline cache
 import { createSky, bakeSky, SUN_DIR } from './sky.js'; // [gfx] bakeSky
 import { createPlanets } from './planets.js';
 import { AsteroidField, ORES, ORE_IDS } from './asteroids.js';

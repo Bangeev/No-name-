@@ -106,3 +106,9 @@ body.touch .hr,body.touch #hud:has(#hudEnergy:not([hidden])) .hr{left:calc(var(-
 /* [world] Scan and hold-to-salvage sit on the left, above the rise / sink buttons, clear of the system pills */
 body.touch #wTouch{right:auto;left:calc(var(--sl) + 20px);bottom:calc(var(--sb) + 222px);flex-direction:row}
 body.touch #wTouch button{min-width:72px;height:44px}
+
+/* installed app (Home Screen): no page bounce, and the hint about installing is hidden */
+html.app,html.app body{position:fixed;inset:0;overflow:hidden}
+html.app .install-hint{display:none}
+.install-hint{color:var(--accent)}
+.install-hint svg{vertical-align:-2px}
